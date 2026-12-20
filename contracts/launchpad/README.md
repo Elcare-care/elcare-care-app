@@ -117,57 +117,105 @@ This mirrors the marketplace contract's fuller role-separation model (see `contr
 
 ## Salt Security & Address Determinism
 
+> For the full operator reference — including TTL considerations, cancellation
+> behaviour, and cross-network replay protection — see
+> [`SALT_AND_REPLAY.md`](./SALT_AND_REPLAY.md).
+
 ### How salts work
 
-Every `deploy_*` call requires a `salt: BytesN<32>` chosen by the creator. The factory derives a **secure salt** internally:
+Every `deploy_*` call requires a `salt: BytesN<32>` chosen by the creator.
+The factory derives a **secure salt** internally:
 
 ```
 secure_salt = sha256(creator.to_xdr() ‖ raw_salt)
 ```
 
-The deployed address is then:
+The deployed address is then determined by Soroban's CREATE2-equivalent:
+
 ```
-address = sha256(factory_address ‖ secure_salt)
+collection_address = sha256(factory_address ‖ secure_salt)
 ```
+
+The salt is **not a secret** — it is a collision-prevention key, not a
+password. Any observer can reproduce the formula to predict the address.
+
+### Which fields determine the deployed address
+
+| Input | In address derivation? | Notes |
+|---|---|---|
+| Factory contract address | Yes (implicit) | Distinct per network — same salt lands at different addresses on testnet vs mainnet |
+| Creator address | Yes | XDR-encoded: type prefix + public key |
+| Raw salt | Yes | Must be unique per intended deployment |
+| Collection kind (721, 1155, lazy) | **No** | See [Cross-kind collision](#cross-kind-collision) below |
+| Metadata (name, symbol, max_supply, …) | **No** | Stored inside the deployed contract |
+| `network_passphrase` (lazy-mint only) | **No** | Used for voucher-signature scoping only |
 
 ### Front-running resistance
 
-Because `secure_salt` incorporates the creator's XDR-encoded address, two different creators passing the same `raw_salt` will deploy to two completely different on-chain addresses. A malicious actor who copies Alice's raw salt and submits their own transaction first cannot occupy Alice's target address.
+Because `secure_salt` incorporates the creator's XDR-encoded address, two
+different creators with the same `raw_salt` deploy to completely different
+addresses. A front-runner who copies Alice's raw salt cannot occupy her target.
 
 | Scenario | Outcome |
 |---|---|
 | Alice: `raw_salt = X` | deploys to `sha256(factory ‖ sha256(alice_xdr ‖ X))` |
-| Bob: `raw_salt = X` (same) | deploys to `sha256(factory ‖ sha256(bob_xdr ‖ X))` ≠ Alice's |
-| Alice: `raw_salt = X` (second call) | returns existing address (`dep_idem` event, no new deployment) |
+| Bob: `raw_salt = X` (same) | deploys to `sha256(factory ‖ sha256(bob_xdr ‖ X))` — different address |
+| Alice: `raw_salt = X` (second call, tx already succeeded) | returns existing address idempotently (`dep_idem` event, no new deployment, no fee) |
+| Alice: `raw_salt = X` (retry after **failed** tx) | deploys fresh — same deterministic address, no state was written on failure |
 
 ### Valid / invalid / deployed salt sequences
 
-| Salt state | Preflight result | Deploy result |
+| Salt state | Preflight `errors` | `deploy_*` result |
 |---|---|---|
-| **Valid** — new (creator, raw_salt) pair | `errors = []` (or `[4]` if WASM not registered) | Deploys to predicted address |
-| **Invalid** — `DuplicateSalt` | `errors` contains `10` | Reverts (after deploy already consumed the salt) |
-| **Deployed** — same (creator, raw_salt) already used | `errors` contains `10` | Returns existing address idempotently (`dep_idem` event) |
+| **Valid** — new `(creator, raw_salt)` | `[]` or `[4]` if WASM not yet registered | Deploys to predicted address |
+| **Deployed** — same `(creator, raw_salt)` already succeeded | contains `10` (`DuplicateSalt`) | Returns existing address (`dep_idem` event), no fee charged |
+| **Invalid inputs** (bad name, fee out of range, etc.) | contains the relevant error code(s) | Reverts with the first error |
+
+### Retry and cancellation
+
+A **failed** transaction (reverted before completion) leaves the
+`(creator, raw_salt)` pair unconsumed. Retrying with identical parameters
+produces the same deterministic address — no new salt is needed.
+
+There is no cancel operation. Once a deployment succeeds the collection
+contract exists permanently. The creator can pause it via `pause_collection`,
+but cannot undeploy it.
 
 ### Cross-kind collision
 
-The secure salt is derived from `(creator, raw_salt)` only — not from the collection kind. Two calls with the same creator+salt but different kinds (`deploy_normal_721` vs `deploy_normal_1155`) produce the **same** `predicted_address`. After the first deployment, the second returns the existing address idempotently regardless of kind.
+The secure salt is derived from `(creator, raw_salt)` with no collection-kind
+component. `deploy_normal_721` and `deploy_normal_1155` with the same
+`(creator, raw_salt)` produce the **same** `predicted_address`. After the first
+deployment, the second call returns the existing address idempotently.
+
+**Use distinct `raw_salt` values when deploying both a 721 and a 1155 for the
+same creator.**
+
+### Cross-network replay protection
+
+The raw salt is **not** network-scoped, but cross-network replay is prevented
+because the factory contract address (included in the address derivation) is
+different on each network. The same `(creator, raw_salt)` produces a different
+`collection_address` on testnet and mainnet. For lazy-mint collections, the
+`network_passphrase` additionally scopes voucher signatures to a single network.
 
 ### Pre-computing the address
 
-```typescript
-import { Address, hash, xdr } from "@stellar/stellar-sdk";
+Call `preflight_deploy_*` as a read-only simulation — it returns
+`predicted_address` using the exact same derivation and also validates all
+inputs simultaneously.
 
-function predictAddress(factory: Address, creator: Address, rawSalt: Buffer): string {
-  const creatorXdr = creator.toXDRObject().toXDR();
-  const secureSalt = hash(Buffer.concat([creatorXdr, rawSalt]));
-  // The Soroban deployer uses SHA256(factory_contract_id XDR || "contract" || secure_salt)
-  // Use stellar-sdk's Contract.deploymentAddress helper when available.
-  // Alternatively: call preflight_deploy_* on-chain (read-only, no fee).
-  return "use preflight_deploy_* for the exact address";
-}
+```typescript
+// Most reliable approach — no fee, no auth, works everywhere:
+const result = await launchpad.preflight_deploy_normal_721({
+  creator, currency, name, symbol, max_supply, royalty_bps, platform_fee_bps, salt
+});
+// result.predicted_address  — the address the collection will be deployed to
+// result.errors             — empty if safe to proceed
 ```
 
-The most reliable pre-computation is to call `preflight_deploy_*` read-only — it returns `predicted_address` using the same derivation path as the real deploy.
+For off-chain computation without an RPC call, see
+[`SALT_AND_REPLAY.md § Pre-computing the address off-chain`](./SALT_AND_REPLAY.md#pre-computing-the-address-off-chain).
 
 ---
 

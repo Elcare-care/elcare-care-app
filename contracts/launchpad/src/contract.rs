@@ -19,15 +19,39 @@
 //!   creator (â‰¤ `MAX_FEE_BPS`), recorded in the registry and forwarded to the
 //!   lazy-mint contracts so they can split redemption proceeds.
 //!
-//! # Deterministic addresses (clone-equivalent)
-//! `env.deployer().with_current_contract(salt)` gives a deterministic address
-//! from `sha256(factory_address â€– salt)`.  Clients can pre-compute the address
-//! before the transaction confirms.  Pass a different `salt` for each collection.
 //!
-//! # Why this is Soroban's answer to EIP-1167 clones
-//! The collection WASM is stored once on the network (identified by hash).
-//! Every `deploy()` call shares that same WASM â€” no bytecode duplication.
-//! Each instance gets completely isolated storage.
+//! # Salt is not a secret
+//!
+//! The raw salt is an identity key for a `(factory, creator)` deployment slot,
+//! not a password. It is fully observable on-chain. Do not treat it as
+//! confidential material. For the full operator reference on salt sequencing,
+//! replay protection, retry behaviour, and TTL considerations see
+//! `contracts/launchpad/SALT_AND_REPLAY.md`.
+//!
+//! # Cross-network replay protection
+//!
+//! The raw salt carries no network information. Replay across networks is
+//! prevented because each network has a distinct factory contract address,
+//! making the resulting `collection_address` different on every network for
+//! the same `(creator, raw_salt)`. For lazy-mint collections the
+//! `network_passphrase` additionally scopes voucher signatures so they
+//! cannot be replayed cross-network even if the deployment transaction were
+//! replayed.
+//!
+//! # Deterministic addresses (clone-equivalent)
+//!
+//! `env.deployer().with_current_contract(salt)` gives a deterministic address
+//! via `sha256(factory_address || salt)`. The full two-step derivation is:
+//!
+//! ```text
+//! secure_salt        = sha256(creator.to_xdr() || raw_salt)
+//! collection_address = sha256(factory_address  || secure_salt)
+//! ```
+//!
+//! Binding the creator's XDR into the salt prevents front-running: a
+//! different creator with the same `raw_salt` lands at a completely
+//! different address. Call `preflight_deploy_*` to obtain
+//! `predicted_address` before submitting a transaction.
 
 use soroban_sdk::{
     contract, contractimpl, symbol_short, token, xdr::ToXdr, Address, Bytes, BytesN, Env, String,
