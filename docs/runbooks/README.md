@@ -31,6 +31,7 @@ Each runbook covers: detection, containment, diagnosis, recovery, and post-incid
 | [token-onboarding.md](./token-onboarding.md) | Add or remove a payment token from the whitelist | HIGH |
 | [pinata-outage.md](./pinata-outage.md) | Pinata/IPFS unavailable | MEDIUM |
 | [wallet-incompatibility.md](./wallet-incompatibility.md) | Freighter or Magic.link failures | HIGH |
+| [wallet-incompatibility-decision-tree.md](./wallet-incompatibility-decision-tree.md) | Support decision tree: branch from observable facts to wallet state, with minimum escalation evidence | HIGH |
 | [incorrect-deployment-config.md](./incorrect-deployment-config.md) | Wrong contract ID, network, or secrets | HIGH |
 | [startup-config-report.md](./startup-config-report.md) | Read the non-secret startup configuration report and its testnet/mainnet warnings | LOW |
 | [observability-alerts.md](./observability-alerts.md) | Prometheus alert interpretations and responses | MEDIUM |
