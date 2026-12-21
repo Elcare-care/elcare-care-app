@@ -23,6 +23,9 @@ jobs:
   verifier-tests:
     name: Offline verifier tests
     runs-on: ubuntu-latest
+    # Offline bash test suites with stub executables; no network. Rationale in
+    # docs/CI_TIMEOUTS.md.
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4

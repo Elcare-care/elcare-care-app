@@ -51,6 +51,24 @@ Copy this template for each release. Fill in all sections before tagging.
 - [ ] Verify frontend footer shows correct version
 - [ ] Verify API response headers include version metadata
 
+### Rollback Readiness Record
+
+Fill this in before tagging. It is the source for the rollback fields of the
+[Release Evidence Index](../docs/RELEASE_VERIFICATION.md#release-evidence-index) and for the
+rollback record in any incident that triggers a rollback decision
+(see [`DEPLOYMENT.md`](../DEPLOYMENT.md) "Release Rollback Decision Template").
+
+- [ ] **Previous release** (tag + `release_id` that will be restored): `__`
+- [ ] **Failing release** (tag + `release_id` being rolled back): `__`
+- [ ] **Affected components**: contracts / indexer / frontend / event schema / DB migration — list all that changed in the failing release
+- [ ] **Previous release artifacts retained** (WASM files, ABI dist, frontend tarball, indexer image tar + `image-id.txt`) — verify with `./scripts/release/verify-artifact.sh --dir <previous-release-assets> --tag <previous-tag>`
+- [ ] **On-chain state reversibility**: state whether on-chain state can be undone — WASM uploads are immutable once confirmed; a contract upgrade is reversible only by re-uploading the previous WASM hash and calling `stellar contract upgrade` again; contract storage changes are **not** undone by an upgrade rollback
+- [ ] **Data-migration constraints**: `db_migration_version` of previous vs. failing release; whether the migration is expand-contract reversible, or requires a restore from backup (`scripts/backup/backup.sh`) — record the restore point used
+- [ ] **Contract / indexer compatibility**: previous release's `[compatibility]` entry (`min_indexer`, `event_schema`, `min_frontend`) still satisfies the rolled-back component set; indexer decoder ordering rule (indexer before contract) is respected on re-promotion
+- [ ] **Mixed-version prevention**: sequence that restores frontend and indexer together (or pins frontend to the indexer API version it was built against) so no window exists where the frontend calls a newer/older indexer API or parses an event schema the rolled-back indexer does not emit; note the `kubectl rollout undo` + frontend redeploy order
+- [ ] **Support message**: pre-drafted, non-secret user-facing message (what broke, what users must do, status-page link) — see [`docs/runbooks/contract-pause-communication-template.md`](../docs/runbooks/contract-pause-communication-template.md) for the field set
+- [ ] **Rollback decision owner + escalation path**: taken from the decision table in `DEPLOYMENT.md`
+
 ### Post-Deploy Verification
 
 - [ ] Smoke test: create listing, buy artwork, verify events parsed correctly

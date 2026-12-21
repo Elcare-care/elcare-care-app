@@ -68,7 +68,7 @@ Two links from here reach any guide, runbook, or policy in the repository.
 |---|---|
 | [DEPLOYMENT.md](../DEPLOYMENT.md) | Rolling deployment sequence for the indexer service |
 | [docs/guides/deployment.md](guides/deployment.md) | Contract deployment, indexer containers, readiness probes, Next.js builds |
-| [docs/RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) | How to verify contract WASM, frontend, and indexer image release artifacts |
+| [docs/RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) | How to verify contract WASM, frontend, and indexer image release artifacts; release evidence index from one release identifier |
 | [docs/guides/docker-hardening.md](guides/docker-hardening.md) | Container hardening rules and test procedures |
 | [docs/guides/docker-hardening-test-procedures.md](guides/docker-hardening-test-procedures.md) | Step-by-step container security test procedures |
 | [docs/LOGGING_POLICY.md](LOGGING_POLICY.md) | Log levels, redaction rules, retention |
@@ -76,7 +76,9 @@ Two links from here reach any guide, runbook, or policy in the repository.
 | [docs/reliability/README.md](reliability/README.md) | Reliability program: domain owners, quarterly cadence, backlog, decision records |
 | [docs/reliability/quarterly-review-process.md](reliability/quarterly-review-process.md) | Participants, inputs, scoring, and version alignment for quarterly reviews |
 | [docs/reliability/backlog.md](reliability/backlog.md) | Scored open reliability items with domain owners and milestones |
-| [docs/SBOM.md](SBOM.md) | CycloneDX SBOM per release artifact with sha256 provenance |
+| [docs/SBOM.md](SBOM.md) | CycloneDX SBOM per release artifact with sha256 provenance, commit-binding freshness gate, and SBOM checksums/attestation |
+| [docs/ci-artifacts.md](ci-artifacts.md) | CI artifact types, retention, and download procedures |
+| [docs/CI_TIMEOUTS.md](CI_TIMEOUTS.md) | Explicit `timeout-minutes` per workflow/job with rationale and timeout-diagnosis retention rules |
 | [docs/advisory-exceptions.md](advisory-exceptions.md) | Time-bound register of accepted cargo/npm audit findings |
 | [docs/guides/operational-audit.md](guides/operational-audit.md) | Operational audit checklist and evidence collection |
 | [docs/guides/gap-repair-operational-summary.md](guides/gap-repair-operational-summary.md) | Ledger gap repair operational summary |

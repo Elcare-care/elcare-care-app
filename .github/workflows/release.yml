@@ -42,6 +42,10 @@ jobs:
   release:
     name: Build, sign, and publish release artifacts
     runs-on: ubuntu-latest
+    # WASM release builds + frontend build + indexer image build + signing +
+    # post-deploy smoke route matrix in one job. See docs/CI_TIMEOUTS.md for
+    # why this exceeds the CI build bound.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -219,6 +223,10 @@ jobs:
 
       # ── Publish ─────────────────────────────────────────────────────────────
       - name: Upload workflow artifacts
+        # always() preserves whatever was built before a failing or
+        # timeout-cancelled step, so a 60-minute timeout still leaves
+        # diagnosable artifacts (see docs/CI_TIMEOUTS.md).
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: release-artifacts-${{ steps.meta.outputs.tag }}
