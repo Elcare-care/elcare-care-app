@@ -246,6 +246,24 @@ For the deployer key (used only at deploy time):
 - [ ] Public disclosure prepared (coordinated with reporter, if external)
 - [ ] Runbook updated with any new learnings
 
+### Rollback record (required when a release was rolled back or considered)
+
+Every incident record filed under [`docs/incidents/`](./incidents/README.md) must include a
+rollback record with these fields, mirroring the Rollback Readiness Record in
+[`.github/RELEASE_TEMPLATE.md`](../.github/RELEASE_TEMPLATE.md) and the decision table in
+[`DEPLOYMENT.md`](../DEPLOYMENT.md):
+
+- [ ] **Previous release** restored (tag + `release_id` + artifact directory verified with `scripts/release/verify-artifact.sh`)
+- [ ] **Failing release** withdrawn (tag + `release_id` + why promotion was halted)
+- [ ] **Affected components** (contracts / indexer / frontend / event schema / DB migration)
+- [ ] **On-chain state reversibility** — explicitly *yes* (previous WASM hash re-uploaded via `stellar contract upgrade`), *partial* (upgrade reversed, storage changes retained), or *no* (immutable upload confirmed / storage migration not invertible)
+- [ ] **Data-migration constraints** — restore point used, whether `db_migration_version` differs between previous and failing release, and any backup (`scripts/backup/backup.sh`) relied on
+- [ ] **Contract / indexer compatibility** — the `[compatibility]` entry of the restored release, including `min_indexer`, `event_schema`, and deploy-order rule (indexer decoder deployed before the contract)
+- [ ] **Mixed-version prevention** — the sequence that restored frontend and indexer together, so no window existed with a new frontend against a rolled-back indexer (or vice versa); note the observed or prevented mismatch
+- [ ] **Support message** sent (channel, timestamp, wording — no secrets or user PII), including what users must do and the status-page link
+- [ ] **Impact** — user-visible impact during the failing release window and during the rollback window
+- [ ] **Action** — forward-fix or rollback chosen, owner, and final state
+
 ### Incident-related data retention exceptions
 
 If the incident investigation requires extended retention of data beyond

@@ -42,6 +42,8 @@ jobs:
   sbom-frontend:
     name: SBOM — Frontend (npm)
     runs-on: ubuntu-latest
+    # npx fetch + generate only; see docs/CI_TIMEOUTS.md for the rationale.
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -67,6 +69,9 @@ jobs:
             --out sbom-frontend.meta.json
 
       - name: Upload SBOM artifact
+        # always() keeps a failing/timeout-cancelled job's output downloadable
+        # for diagnosis (see docs/CI_TIMEOUTS.md).
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sbom-frontend
@@ -78,6 +83,8 @@ jobs:
   sbom-indexer:
     name: SBOM — Indexer (npm)
     runs-on: ubuntu-latest
+    # npx fetch + generate only; see docs/CI_TIMEOUTS.md for the rationale.
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -103,6 +110,9 @@ jobs:
             --out sbom-indexer.meta.json
 
       - name: Upload SBOM artifact
+        # always() keeps a failing/timeout-cancelled job's output downloadable
+        # for diagnosis (see docs/CI_TIMEOUTS.md).
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sbom-indexer
@@ -114,6 +124,8 @@ jobs:
   sbom-contracts:
     name: SBOM — Contracts (Rust workspace)
     runs-on: ubuntu-latest
+    # Rust toolchain install + cargo metadata; see docs/CI_TIMEOUTS.md.
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -150,6 +162,9 @@ jobs:
             --out sbom-contracts.meta.json
 
       - name: Upload SBOM artifact
+        # always() keeps a failing/timeout-cancelled job's output downloadable
+        # for diagnosis (see docs/CI_TIMEOUTS.md).
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sbom-contracts
@@ -161,6 +176,8 @@ jobs:
   sbom-docker:
     name: SBOM — Docker (indexer image)
     runs-on: ubuntu-latest
+    # Real image build + syft scan dominate this job; see docs/CI_TIMEOUTS.md.
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -198,6 +215,9 @@ jobs:
             --out sbom-docker-indexer.meta.json
 
       - name: Upload SBOM artifact
+        # always() keeps a failing/timeout-cancelled job's output downloadable
+        # for diagnosis (see docs/CI_TIMEOUTS.md).
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sbom-docker-indexer
@@ -210,8 +230,12 @@ jobs:
     name: Attach / Validate SBOMs
     needs: [sbom-frontend, sbom-indexer, sbom-contracts, sbom-docker]
     runs-on: ubuntu-latest
+    # Download + node checks + optional release attach; see docs/CI_TIMEOUTS.md.
+    timeout-minutes: 15
     permissions:
       contents: write # only exercised on the tag-push release-upload path
+      id-token: write # keyless attestation of the SBOM files themselves
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -260,8 +284,46 @@ jobs:
             fi
           done
 
+      - name: Release-commit binding gate (tag pushes only)
+        # A stale SBOM is one whose *.meta.json "commit" is not the commit of
+        # the tag being released (e.g. a cached artifact from an earlier run).
+        # This gate fails the job BEFORE anything is attached to the release,
+        # so a stale SBOM blocks the release rather than shipping beside it.
+        # See docs/SBOM.md — "Freshness thresholds and release blocking".
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          node scripts/sbom/check-freshness.mjs \
+            frontend/elcarehub-app/package-lock.json sboms/sbom-frontend.meta.json \
+            --commit "${{ github.sha }}"
+          node scripts/sbom/check-freshness.mjs \
+            indexer/package-lock.json sboms/sbom-indexer.meta.json \
+            --commit "${{ github.sha }}"
+          node scripts/sbom/check-freshness.mjs \
+            Cargo.lock sboms/sbom-contracts.meta.json \
+            --commit "${{ github.sha }}"
+          node scripts/sbom/check-freshness.mjs \
+            indexer/package-lock.json sboms/sbom-docker-indexer.meta.json \
+            --commit "${{ github.sha }}"
+
+      - name: Generate SBOM checksums
+        # SBOM_CHECKSUMS gives the release a tamper-evident digest of every
+        # SBOM + meta file, independent of the GitHub attestation below.
+        run: |
+          cd sboms
+          sha256sum sbom-*.cdx.json sbom-*.meta.json | sort > SBOM_CHECKSUMS
+          cat SBOM_CHECKSUMS
+
+      - name: Attest SBOM provenance
+        # Keyless OIDC attestation over each SBOM, its meta file, and the
+        # checksum file — same mechanism release.yml applies to release
+        # artifacts, so an SBOM asset is independently verifiable via
+        # `gh attestation verify`.
+        uses: actions/attest-build-provenance@v1
+        with:
+          subject-path: sboms/*
+
       - name: Upload combined SBOM bundle (build artifact)
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ always() && !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v4
         with:
           name: sbom-bundle-${{ github.sha }}
@@ -276,10 +338,10 @@ jobs:
           set -e
           TAG="${GITHUB_REF_NAME}"
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$TAG" sboms/*.cdx.json sboms/*.meta.json \
+            gh release upload "$TAG" sboms/*.cdx.json sboms/*.meta.json sboms/SBOM_CHECKSUMS \
               --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$TAG" sboms/*.cdx.json sboms/*.meta.json \
+            gh release create "$TAG" sboms/*.cdx.json sboms/*.meta.json sboms/SBOM_CHECKSUMS \
               --repo "${{ github.repository }}" \
               --title "$TAG" \
               --generate-notes

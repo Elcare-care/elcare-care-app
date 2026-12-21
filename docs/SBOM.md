@@ -119,6 +119,65 @@ self-check on the pipeline itself, not just a diff against a historical
 SBOM. If this check fails, treat it as "SBOM generation is broken," not as
 something to bypass.
 
+## Freshness thresholds and release blocking
+
+The freshness policy has two thresholds, and both are enforced in
+[`sbom.yml`](../.github/workflows/sbom.yml) before anything is attached to a
+GitHub Release:
+
+1. **Lockfile binding (every run)** — `node scripts/sbom/check-freshness.mjs
+   <lockfile> <meta.json>` recomputes the lockfile's sha256 and requires it to
+   equal the `lockfileSha256` recorded at generation time. A mismatch means the
+   SBOM does not describe the lockfile on disk.
+2. **Release-commit binding (tag pushes)** — the same script is invoked with
+   `--commit ${{ github.sha }}` in the `sbom-attach-and-check` job. It requires
+   each `*.meta.json`'s `commit` field to equal the commit of the tag being
+   released. This is the cross-time staleness check: an SBOM carried over from
+   an earlier run or a different ref cannot pass it.
+
+**When a stale SBOM blocks release.** On a `v*` tag push, the release attach
+step runs only after both thresholds pass. Concretely, a release is blocked —
+the workflow fails before `gh release upload`/`gh release create` runs — when
+any of the following holds:
+
+- an SBOM file or its `*.meta.json` is missing from the collected bundle;
+- `check-freshness.mjs` reports a lockfile hash mismatch or a commit-binding
+  mismatch;
+- an SBOM has zero `components` (generation produced an empty file);
+- the `SBOM_CHECKSUMS` digest file cannot be produced (a listed file is
+  unreadable).
+
+On failure the bundle artifact is still uploaded (`if: always()` on the
+artifact steps) so the failing SBOM and its meta file remain downloadable for
+diagnosis for 90 days. Remediation is always re-generation from the release
+commit (`git checkout <tag> && ./scripts/sbom/generate-all.sh`, or a re-run of
+the workflow on the tag), never re-attaching an older SBOM — the commit-binding
+gate would reject it anyway.
+
+## SBOM checksums and signing
+
+SBOMs are evidence, so they get the same tamper-evidence treatment as the
+release artifacts themselves, without duplicating any secret-bearing values:
+
+- **`SBOM_CHECKSUMS`** — the `sbom-attach-and-check` job runs
+  `sha256sum sbom-*.cdx.json sbom-*.meta.json | sort > SBOM_CHECKSUMS` inside
+  the collected `sboms/` directory and uploads it alongside them (workflow
+  artifact on PR/manual runs, release asset on a tag). Recompute locally with
+  `sha256sum -c --strict SBOM_CHECKSUMS` after downloading.
+- **Keyless attestation** — the same job runs
+  `actions/attest-build-provenance@v1` with `subject-path: sboms/*`, tying
+  every SBOM, meta file, and the checksum file to this repository, this
+  workflow, and the tagged commit through GitHub's Sigstore-backed attestation
+  store. Verify an individual SBOM with:
+
+  ```bash
+  gh attestation verify ./sbom-contracts.cdx.json --repo your-org/elcarehub
+  ```
+
+No stored signing key or repository secret is involved; both mechanisms use
+the ambient GitHub Actions OIDC identity, exactly like the release-artifact
+signing described in [`docs/RELEASE_VERIFICATION.md`](RELEASE_VERIFICATION.md).
+
 ## Running locally
 
 ```bash
@@ -141,11 +200,11 @@ runs, what it must produce, and what to do when it doesn't.
 |---|---|
 | **Owner** | Release Lead owns the release-artifact upload; DevOps owns the docker-image SBOM. Each `*.meta.json` pins the exact lockfile + commit a package came from |
 | **Trigger** | [`../.github/workflows/sbom.yml`](../.github/workflows/sbom.yml) — on a `v*` tag push (release), on every pull request, and on `workflow_dispatch`. Local: `./scripts/sbom/generate-all.sh` |
-| **Expected output** | Four CycloneDX SBOMs + four `*.meta.json` provenance records, one per artifact (frontend, indexer, contracts, docker-indexer). On a tag: attached to the GitHub Release for that tag. On a PR/manual run: the `sbom-bundle-<sha>` workflow artifact (90-day retention) |
+| **Expected output** | Four CycloneDX SBOMs + four `*.meta.json` provenance records, one per artifact (frontend, indexer, contracts, docker-indexer), plus the `SBOM_CHECKSUMS` digest file covering all eight. On a tag: attached (and keyless-attested) to the GitHub Release for that tag. On a PR/manual run: the `sbom-bundle-<sha>` workflow artifact (90-day retention) |
 | **Lockfile → SBOM mapping** | `sbom-frontend` → `frontend/elcarehub-app/package-lock.json` · `sbom-indexer` → `indexer/package-lock.json` · `sbom-contracts` → root `Cargo.lock` (via `cargo metadata --locked`) · `sbom-docker-indexer` → the built `indexer` image (source lockfile `indexer/package-lock.json`) |
 | **Refresh command** | `./scripts/sbom/generate-all.sh` regenerates every SBOM + meta from the currently checked-out lockfiles. Re-running against the same commit reproduces an identical `generatedAt` (the commit timestamp, not wall-clock build time) |
-| **Measurable check** | `node scripts/sbom/check-freshness.mjs <lockfile> <meta.json>` recomputes the lockfile sha256 and fails if it differs from `lockfileSha256` in the meta — i.e. the SBOM is tied to the lockfile actually checked out, not a stale or cached one. `sbom-attach-and-check` runs this for all four pairs |
-| **Rollback** | A failing freshness/emptiness check means SBOM generation is broken — do not bypass it and do not attach stale SBOMs. Roll back the release by re-running `generate-all.sh` from the previous good commit/tag and re-attaching: `gh release upload <tag> sboms/*.cdx.json sboms/*.meta.json --clobber` |
+| **Measurable check** | `node scripts/sbom/check-freshness.mjs <lockfile> <meta.json>` recomputes the lockfile sha256 and fails if it differs from `lockfileSha256` in the meta — i.e. the SBOM is tied to the lockfile actually checked out, not a stale or cached one. Adding `--commit <sha>` additionally requires the meta's `commit` to equal that SHA; `sbom-attach-and-check` runs both forms for all four pairs, and the `--commit` form (tag pushes) is what makes a stale SBOM block the release |
+| **Rollback** | A failing freshness/emptiness/commit-binding check means SBOM generation is broken or stale — do not bypass it and do not attach stale SBOMs (the commit-binding gate rejects them). Roll back the release by re-running `generate-all.sh` from the previous good commit/tag and re-attaching: `gh release upload <tag> sboms/*.cdx.json sboms/*.meta.json sboms/SBOM_CHECKSUMS --clobber` |
 | **Escalation** | Persistent generation failure → Release Lead. A package that cannot be traced to its lockfile (other than the documented `vendored-patch` exception below) blocks the release and escalates to @admin |
 
 ## Review guidance for exceptions

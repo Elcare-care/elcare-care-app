@@ -21,6 +21,7 @@ The workflow produces four CycloneDX 1.5 JSON SBOMs, each with a sibling
 | `sbom-indexer.cdx.json` | `indexer` npm workspace | `@cyclonedx/cyclonedx-npm` | `indexer/package-lock.json` |
 | `sbom-contracts.cdx.json` | Rust/Soroban workspace (`contracts/*` + vendored patch) | `cargo metadata --locked` → `scripts/sbom/cargo-metadata-to-cyclonedx.mjs` | `Cargo.lock` |
 | `sbom-docker-indexer.cdx.json` | Built indexer container image (OS packages, Prisma, prod `node_modules`) | [`anchore/sbom-action`](https://github.com/anchore/sbom-action) (syft) | `indexer/package-lock.json` (provenance only) |
+| `SBOM_CHECKSUMS` | sha256 digests of all four `sbom-*.cdx.json` + all four `sbom-*.meta.json` | `sha256sum` in the `sbom-attach-and-check` job | the SBOM and meta files it lists |
 
 ---
 
@@ -29,7 +30,7 @@ The workflow produces four CycloneDX 1.5 JSON SBOMs, each with a sibling
 | Trigger | Location | Retention |
 |---|---|---|
 | Pull request or `workflow_dispatch` | Build artifact `sbom-bundle-<sha>` on the workflow run, plus individual `sbom-<component>` artifacts | 90 days |
-| `v*` tag push | Attached to the GitHub Release for that tag as release assets | Permanent |
+| `v*` tag push | Attached to the GitHub Release for that tag as release assets (`sbom-*.cdx.json`, `sbom-*.meta.json`, `SBOM_CHECKSUMS`), each keyless-attested | Permanent |
 
 Download an artifact bundle from a PR run:
 
@@ -144,11 +145,41 @@ node scripts/sbom/check-freshness.mjs \
   indexer/package-lock.json sbom-docker-indexer.meta.json
 ```
 
-If this check fails, treat it as "SBOM generation is broken" rather than a
-content drift issue — the SBOMs are always regenerated fresh from the
+On a `v*` tag push, the same job additionally binds every SBOM to the commit
+being released by passing the tagged SHA:
+
+```bash
+node scripts/sbom/check-freshness.mjs \
+  Cargo.lock sbom-contracts.meta.json --commit "$GITHUB_SHA"
+```
+
+A `--commit` mismatch means the SBOM was generated against a different commit
+than the release — a stale SBOM — and the job fails **before** anything is
+attached to the GitHub Release, so a stale SBOM blocks the release. The exact
+blocking conditions are listed in
+[`docs/SBOM.md`](./SBOM.md#freshness-thresholds-and-release-blocking).
+
+If the lockfile-hash check fails, treat it as "SBOM generation is broken" rather
+than a content drift issue — the SBOMs are always regenerated fresh from the
 checked-out lockfile in the same workflow run.  Rerunning the workflow on the
 same commit should produce identical `generatedAt` timestamps (which are set to
 the commit timestamp, not wall-clock time).
+
+## SBOM checksums and attestation
+
+The `sbom-attach-and-check` job writes `SBOM_CHECKSUMS`
+(`sha256sum sbom-*.cdx.json sbom-*.meta.json | sort`) and uploads it next to
+the SBOMs, then runs `actions/attest-build-provenance@v1` with
+`subject-path: sboms/*` so every SBOM, its meta file, and the checksum file
+carry a keyless OIDC attestation. After downloading release assets, verify:
+
+```bash
+sha256sum -c --strict SBOM_CHECKSUMS
+gh attestation verify ./sbom-contracts.cdx.json --repo your-org/elcarehub
+```
+
+No signing secret is used; see
+[`docs/SBOM.md`](./SBOM.md#sbom-checksums-and-signing) for the mechanism.
 
 ---
 

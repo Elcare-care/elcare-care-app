@@ -196,6 +196,62 @@ This mirrors the existing fail-closed style of
 gates *post*-deploy traffic shifting on health checks) by adding a
 symmetrical *pre*-deploy gate on artifact provenance.
 
+## Release Evidence Index
+
+The release identifier is the pair **`release_id`** ([`versions.toml`](../versions.toml) →
+`[release] release_id`) and its **tag** (`v<release_id>`). A reviewer who starts from that
+pair alone must be able to reach every evidence category below, or find an explicit
+**"Unavailable — reason"** entry. Nothing in this index duplicates secret-bearing release
+values (deployer keys, `OPERATOR_TOKEN`, `DATABASE_URL`, webhook URLs); each entry points
+at where the non-secret evidence already lives.
+
+### Where each evidence category lives
+
+| Evidence category | Producer | Where it is stored | How a reviewer reaches it from `release_id` / tag |
+|---|---|---|---|
+| Source commit | `release.yml` → `PROVENANCE.json` (`source.commit`, `source.ref`, `source.tag`) | Release asset `PROVENANCE.json`; also covered by `SHA256SUMS` and attested | `gh release download <tag> --dir ./release-assets && jq .source PROVENANCE.json` |
+| Contract versions | [`versions.toml`](../versions.toml) (`[components.contracts.*]`, `[compatibility]`) + on-chain `version()` | Repository at the tag | `git show <tag>:versions.toml`; post-deploy, compare against `stellar contract invoke --id <ID> -- version` |
+| ABI | `release.yml` (job: release) → `abi.json`, `contract-abi-dist.tar.gz`; compatibility gate `scripts/abi/check-abi-compatibility.mjs` + baseline `scripts/abi/abi-baseline.json` | Release assets `abi.json`, `contract-abi-dist.tar.gz`; CI run of `ci.yml` | Download release assets; check the entry for `abi.json` in `SHA256SUMS`; CI gate result is on the commit of the tag |
+| SBOM | `sbom.yml` (jobs: sbom-frontend, sbom-indexer, sbom-contracts, sbom-docker) + [`scripts/sbom/generate-all.sh`](../scripts/sbom/generate-all.sh) | Release assets `sbom-*.cdx.json` + `sbom-*.meta.json` + `SBOM_CHECKSUMS`; PR/manual runs: workflow artifacts `sbom-*` / `sbom-bundle-<sha>` | See [`docs/SBOM.md`](SBOM.md). Presence of all four SBOMs whose `*.meta.json` `commit` equals the tag commit is a release-blocking requirement |
+| Checksums / signatures | `release.yml` → `SHA256SUMS` (+ `.sig`, `.pem`, `.bundle`), GitHub attestations | Release assets; GitHub attestation store | `./scripts/release/verify-artifact.sh --dir ./release-assets --repo <owner>/<repo> --tag <tag>` (all three steps must PASS) |
+| Test results | CI workflows: `ci.yml` (build + Rust tests + conformance + gates), `indexer-tests.yml`, `e2e-wallet-failure-matrix.yml`, `release-verifier-tests.yml`; scheduled suites: `mutation-tests.yml`, `load-tests.yml` | GitHub Actions runs scoped to the tagged commit; artifacts retained per [`docs/ci-artifacts.md`](ci-artifacts.md) and [`docs/reliability/ci-artifact-retention-policy.md`](reliability/ci-artifact-retention-policy.md) | `gh run list --workflow ci.yml --commit <tag-commit-sha>` (repeat per workflow); required suites must show success on that commit |
+| Deployment transaction | `scripts/deploy/deploy_contract.sh` → `deployed_ids.env` (`MARKETPLACE_CONTRACT_ID`, `MARKETPLACE_WASM_HASH`), `deployed_versions.json` (wasm hash, contract version, git sha, network, timestamp); `scripts/deploy/deploy_launchpad.sh` → `deployed_ids.env` (`LAUNCHPAD_CONTRACT_ID`, `HASH_*`); `post-deploy-smoke.yml` / `release.yml` smoke step → route-matrix report | Local files `scripts/deploy/deployed_ids.env`, `scripts/deploy/deployed_versions.json`, `scripts/live-e2e/artifacts/<timestamp>/`; workflow artifacts `health-gate-report-<run_id>`, release asset `SMOKE_MATRIX_REFERENCE.txt` | Source `scripts/deploy/deployed_versions.json`, pick the entry whose `git_sha` / `deployed_at` matches the release; cross-check `wasm_hash` against the release `SHA256SUMS` row for the same `.wasm` |
+| Rollback readiness | This guide's rollback criteria + [`DEPLOYMENT.md`](../DEPLOYMENT.md) "Release Rollback Decision Template" + `.github/RELEASE_TEMPLATE.md` "Rollback Readiness Record" | Release ticket / deployment log / incident record | Every release record and incident record carries the rollback fields: previous release, failing release, affected components, migration constraints, contract/indexer compatibility, support message |
+
+### Unavailable-evidence rules
+
+- An evidence category is recorded as **`Unavailable — <reason>`**, never left blank. A blank
+  field is indistinguishable from an oversight; a stated reason is auditable.
+- Legitimate reasons include: *manual dispatch run (no tag, so no GitHub Release assets)*,
+  *contract deployment ran from a working tree rather than a promoted release (see
+  `RELEASE_ARTIFACTS_DIR` unset in `deploy_contract.sh`)*, *`stellar contract install` /
+  `deploy` output retains the WASM hash and contract ID but not the submission transaction
+  hash — recover it from the RPC node's transaction history for the deployer account around
+  `deployed_at`, or re-run the deploy with output capture*.
+- Known gaps that currently force an `Unavailable` entry, with their fix path:
+  - **Launchpad deployment record**: `deploy_launchpad.sh` writes contract IDs and WASM
+    hashes to `deployed_ids.env` but does not append to `deployed_versions.json` — record
+    `Unavailable — launchpad entry not present in deployed_versions.json` and use the
+    `deployed_ids.env` values plus the release `SHA256SUMS` rows.
+  - **Indexer image registry digest**: no container registry is configured (see the indexer
+    image note above) — the local `image-id.txt` content digest stands in; a pushed-registry
+    digest would replace it once GHCR/ECR is wired up.
+
+### Per-release evidence record (copy into the release ticket)
+
+```markdown
+## Release evidence — release_id <N> / tag <vN>
+
+- Source commit: <full SHA>          (source: PROVENANCE.json)
+- Contract versions: marketplace <x.y.z> / contract_version <a.b.c>, launchpad <x.y.z>
+- ABI: abi.json sha256 <sha>          (source: SHA256SUMS row) — Unavailable — <reason> if absent
+- SBOMs: frontend / indexer / contracts / docker-indexer — each <present @ commit <SHA> | Unavailable — <reason>>
+- Checksums & signatures: verify-artifact.sh — PASS/FAIL (all three steps)
+- Test results: ci.yml <run URL>, indexer-tests.yml <run URL>, e2e-wallet-failure-matrix.yml <run URL>
+- Deployment transaction: deployed_versions.json entry <timestamp> (wasm_hash <hash>) — Unavailable — <reason> if none
+- Rollback readiness: completed Rollback Readiness Record attached (previous release <vN-1>)
+```
+
 ## Deployment Evidence Checklist
 
 Copy this checklist into your release ticket or deployment log and fill in each item before promoting artifacts to any environment. Every field references the exact names from `versions.toml` and the scripts above.

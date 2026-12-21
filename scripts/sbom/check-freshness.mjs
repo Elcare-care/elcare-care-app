@@ -15,11 +15,17 @@
  * artifact that no longer reflects reality.
  *
  * Usage:
- *   node scripts/sbom/check-freshness.mjs <lockfilePath> <metaJsonPath>
+ *   node scripts/sbom/check-freshness.mjs <lockfilePath> <metaJsonPath> [--commit <sha>]
+ *
+ * Optional --commit <sha> (release binding check): additionally require that
+ * the meta file's recorded "commit" equals the supplied SHA. The tag-push
+ * release path passes the tagged commit so an SBOM generated against any other
+ * commit — e.g. a cached artifact from an earlier run — cannot be attached to
+ * that release.
  *
  * Exit codes:
- *   0  - meta file exists, hash matches current lockfile
- *   1  - meta file missing, malformed, or hash mismatch
+ *   0  - meta file exists, hash matches current lockfile (and commit matches when given)
+ *   1  - meta file missing, malformed, hash mismatch, or commit mismatch
  */
 
 import { readFileSync, existsSync } from "node:fs";
@@ -36,13 +42,23 @@ function sha256File(path) {
   return createHash("sha256").update(buf).digest("hex");
 }
 
-const [, , lockfileArg, metaArg] = process.argv;
+const [, , lockfileArg, metaArg, ...rest] = process.argv;
 
 if (!lockfileArg || !metaArg) {
   console.error(
-    "Usage: node scripts/sbom/check-freshness.mjs <lockfilePath> <metaJsonPath>",
+    "Usage: node scripts/sbom/check-freshness.mjs <lockfilePath> <metaJsonPath> [--commit <sha>]",
   );
   process.exit(2);
+}
+
+let expectedCommit = null;
+for (let i = 0; i < rest.length; i += 2) {
+  if (rest[i] === "--commit") {
+    expectedCommit = rest[i + 1];
+  } else {
+    console.error(`Unexpected argument: ${rest[i]}`);
+    process.exit(2);
+  }
 }
 
 const lockfilePath = resolve(lockfileArg);
@@ -81,7 +97,19 @@ if (meta.lockfileSha256 !== currentHash) {
   );
 }
 
+if (expectedCommit !== null && meta.commit !== expectedCommit) {
+  fail(
+    `commit binding mismatch for ${metaArg}\n` +
+      `  recorded in meta:  ${meta.commit}\n` +
+      `  expected release:  ${expectedCommit}\n` +
+      `This SBOM was generated against a different commit than the one being\n` +
+      `released, i.e. it does not describe the release's dependencies. Block\n` +
+      `the release attach and re-run SBOM generation from the release commit.`,
+  );
+}
+
 console.log(
-  `[check-freshness] OK: ${metaArg} matches current ${lockfileArg} (sha256=${currentHash.slice(0, 12)}...)`,
+  `[check-freshness] OK: ${metaArg} matches current ${lockfileArg} (sha256=${currentHash.slice(0, 12)}...)` +
+    (expectedCommit !== null ? ` and commit=${expectedCommit.slice(0, 12)}...` : ""),
 );
 process.exit(0);

@@ -234,6 +234,13 @@ Use it in local/dev onboarding drills without production addresses. Override fie
 ---
 
 ## Post-change review template
+Required rollback fields — every completed record must additionally carry the rollback
+record from [`docs/INCIDENT_RUNBOOK.md`](../INCIDENT_RUNBOOK.md#rollback-record-required-when-a-release-was-rolled-back-or-considered):
+previous release, failing release, affected components, on-chain state reversibility,
+data-migration constraints, contract/indexer compatibility, mixed-version prevention,
+support message, impact, and action taken. Record `N/A — <reason>` for any field that
+does not apply — never leave a rollback field blank.
+
 
 - [ ] Preflight log attached
 - [ ] On-chain tx hash recorded

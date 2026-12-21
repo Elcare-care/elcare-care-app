@@ -16,11 +16,14 @@ jobs:
   wallet-failure-matrix:
     name: Wallet failure matrix (mock chain)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     # No real wallet, RPC, or indexer is ever contacted by this job — the
     # dev server runs with NEXT_PUBLIC_E2E_MOCK_CHAIN=true (see dev:e2e
     # script and playwright.config.ts), and every failure scenario is
     # injected deterministically in-process via the mock chain.
+    # Timeout covers npm ci + config build + Playwright chromium install +
+    # the matrix itself. See docs/CI_TIMEOUTS.md.
     steps:
       - uses: actions/checkout@v4
 

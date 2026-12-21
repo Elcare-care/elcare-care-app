@@ -81,3 +81,29 @@ generated as the "buyer" for every flow.
 logs, `docker compose ps` output, indexer health/sample responses, seeded
 contract IDs, and indexer DB row counts to
 `scripts/live-e2e/artifacts/<timestamp>/`.
+
+## Time budgets
+
+These runs are not CI jobs, so there is no `timeout-minutes` to bound them —
+the budgets below are enforced by wrapping each command in `timeout` so a
+stuck RPC call or wedged container cannot hang a session indefinitely.
+Rationale and the full CI bounds live in
+[`docs/CI_TIMEOUTS.md`](../../docs/CI_TIMEOUTS.md).
+
+| Step | Budget | Dominant cost |
+|---|---|---|
+| `npm run live-e2e:setup` | 45m | testnet WASM uploads (~5s ledger closes) + docker compose wait |
+| `npm run live-e2e:test` | 30m | Playwright live suite against real ledger close times |
+| `npm run live-e2e:teardown` | 10m | log collection + compose teardown |
+
+```bash
+timeout 45m npm run live-e2e:setup
+timeout 30m npm run live-e2e:test
+timeout 10m npm run live-e2e:teardown
+```
+
+If a budget expires, still run the teardown: it invokes `collect-logs.sh`, so
+the containers' logs, `docker compose ps`, indexer health output, seeded
+contract IDs, and DB row counts are captured to
+`scripts/live-e2e/artifacts/<timestamp>/` for diagnosis — the same evidence the
+manual failure path relies on.

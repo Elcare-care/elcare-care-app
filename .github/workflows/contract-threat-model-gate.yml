@@ -27,6 +27,8 @@ jobs:
   threat-model-check:
     name: Contract Threat-Model Record Required
     runs-on: ubuntu-latest
+    # Git-diff checks only. See docs/CI_TIMEOUTS.md.
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
