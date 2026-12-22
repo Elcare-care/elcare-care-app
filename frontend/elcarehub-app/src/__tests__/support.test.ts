@@ -8,6 +8,7 @@
 
 import {
   containsSecret,
+  containsSecretInSubmission,
   validateSupportForm,
   SUPPORT_CATEGORIES,
   SupportFormInput,
@@ -64,6 +65,32 @@ describe('containsSecret', () => {
   });
 });
 
+// ── containsSecretInSubmission ────────────────────────────────────────────────
+
+describe('containsSecretInSubmission', () => {
+  it('does NOT flag a valid 64-char transaction hash in the dedicated field', () => {
+    expect(containsSecretInSubmission({ transactionHash: 'a'.repeat(64) })).toBe(false);
+    expect(containsSecretInSubmission({ transactionHash: VALID_BASE.transactionHash })).toBe(false);
+  });
+
+  it('still flags an S-key or mnemonic pasted into the transactionHash field', () => {
+    expect(containsSecretInSubmission({
+      transactionHash: 'SCZANGBA5QDPSBM7FXQJ27HF3X35WQQBMTCB7TBEMQK4GQHRFPXZJQJ',
+    })).toBe(true);
+  });
+
+  it('flags secrets in any other field including the new evidence fields', () => {
+    expect(containsSecretInSubmission({ description: 'ordinary text' })).toBe(false);
+    expect(containsSecretInSubmission({
+      intent: 'abandon ability able about above absent absorb abstract absurd abuse access accident',
+    })).toBe(true);
+    expect(containsSecretInSubmission({
+      requestId: 'req_123',
+      network: 'testnet',
+    })).toBe(false);
+  });
+});
+
 // ── validateSupportForm ───────────────────────────────────────────────────────
 
 const VALID_BASE: SupportFormInput = {
@@ -72,6 +99,10 @@ const VALID_BASE: SupportFormInput = {
   transactionHash: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
   ipfsCid: '',
   screenshotUrl: '',
+  network: 'testnet',
+  intent: 'purchase listing #1234',
+  txStatus: 'pending',
+  requestId: '',
   description: 'My purchase showed success but the listing still appears active after 10 minutes.',
   reporterAddress: '',
 };
@@ -99,6 +130,36 @@ describe('validateSupportForm', () => {
   it('requires transaction hash for TRANSACTION_CONFUSION', () => {
     const errors = validateSupportForm({ ...VALID_BASE, transactionHash: '' });
     expect(errors.transactionHash).toBeTruthy();
+  });
+
+  it('requires network, intent, and tx status for TRANSACTION_CONFUSION', () => {
+    const errors = validateSupportForm({
+      ...VALID_BASE,
+      network: '',
+      intent: '',
+      txStatus: '',
+    });
+    expect(errors.network).toBeTruthy();
+    expect(errors.intent).toBeTruthy();
+    expect(errors.txStatus).toBeTruthy();
+  });
+
+  it('rejects an invalid network value', () => {
+    const errors = validateSupportForm({ ...VALID_BASE, network: 'polygon' });
+    expect(errors.network).toBeTruthy();
+  });
+
+  it('rejects an invalid tx status value', () => {
+    const errors = validateSupportForm({ ...VALID_BASE, txStatus: 'settled' });
+    expect(errors.txStatus).toBeTruthy();
+  });
+
+  it('rejects secrets pasted into the new evidence fields', () => {
+    const errors = validateSupportForm({
+      ...VALID_BASE,
+      intent: 'buy it, my key is SCZANGBA5QDPSBM7FXQJ27HF3X35WQQBMTCB7TBEMQK4GQHRFPXZJQJ',
+    });
+    expect(errors._secret).toBeTruthy();
   });
 
   it('rejects a malformed transaction hash', () => {
@@ -144,6 +205,10 @@ describe('validateSupportForm', () => {
       transactionHash: '',
       ipfsCid: '',
       screenshotUrl: '',
+      network: '',
+      intent: '',
+      txStatus: '',
+      requestId: '',
       description: 'This collection is a scam — the artist account was just created today.',
       reporterAddress: '',
     };

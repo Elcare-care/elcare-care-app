@@ -40,7 +40,48 @@ export type SupportEvidenceField =
   | 'transaction_hash'
   | 'screenshot_url'
   | 'ipfs_cid'
-  | 'description';
+  | 'description'
+  | 'network'
+  | 'intent'
+  | 'tx_status'
+  | 'request_id';
+
+/**
+ * Transaction statuses a user can report, mirroring the canonical
+ * TX_STATE_TABLE labels in lib/txLookup.ts. Kept as a local list so this
+ * module does not pull the Soroban SDK into the support bundle.
+ */
+export const SUPPORT_TX_STATUSES = [
+  'pending',
+  'submitted',
+  'confirmed',
+  'failed',
+  'replaced',
+  'reorged',
+  'stale',
+  'wrong_network',
+  'not_found',
+  'unknown',
+] as const;
+
+export type SupportTxStatus = (typeof SUPPORT_TX_STATUSES)[number];
+
+export const SUPPORT_TX_STATUS_LABELS: Record<SupportTxStatus, string> = {
+  pending: 'Pending — submitted, not yet visible to the network',
+  submitted: 'Submitted — acknowledged by the network, awaiting ledger inclusion',
+  confirmed: 'Confirmed — final on-chain and indexed',
+  failed: 'Failed — included in a ledger but reverted',
+  replaced: 'Replaced — superseded by a replacement transaction',
+  reorged: 'Reorged — dropped by a chain reorganization, may re-include',
+  stale: 'Confirming indexer — on-chain success, indexer catching up',
+  wrong_network: 'Wrong network — hash belongs to a different network',
+  not_found: 'Not found — invalid hash or too old to be indexed',
+  unknown: 'Unknown — status could not be determined',
+};
+
+/** Networks a transaction can belong to. */
+export const SUPPORT_NETWORKS = ['testnet', 'mainnet'] as const;
+export type SupportNetwork = (typeof SUPPORT_NETWORKS)[number];
 
 export const SUPPORT_CATEGORIES: Record<SupportCategory, SupportCategoryMeta> = {
   UNAUTHORIZED_LISTING: {
@@ -73,7 +114,7 @@ export const SUPPORT_CATEGORIES: Record<SupportCategory, SupportCategoryMeta> = 
   TRANSACTION_CONFUSION: {
     label: 'Transaction Confusion',
     description: 'A purchase, bid, offer, or royalty payment has an unclear or unexpected outcome.',
-    requiredEvidence: ['transaction_hash', 'description'],
+    requiredEvidence: ['transaction_hash', 'network', 'intent', 'tx_status', 'description'],
     responseSlaHours: 24,
     platformLimits:
       'Confirmed on-chain transactions are irreversible. We can verify the on-chain record, ' +
@@ -128,6 +169,14 @@ export interface SupportReport {
   ipfsCid?: string;
   /** Reporter's wallet address — optional, never stored as secret */
   reporterAddress?: string;
+  /** Stellar network the transaction was submitted on (testnet/mainnet). */
+  network?: string;
+  /** What the user was trying to do (e.g. "place bid on auction #9"). */
+  intent?: string;
+  /** User-facing transaction status at the time of the report. */
+  txStatus?: string;
+  /** Application correlation ID (X-Request-Id) when available. */
+  requestId?: string;
   description: string;
   status: SupportReportStatus;
   /** ISO-8601 timestamps */
@@ -155,6 +204,39 @@ export function containsSecret(text: string): boolean {
   return SECRET_PATTERNS.some((re) => re.test(text));
 }
 
+/**
+ * Secret scan for a whole support submission.
+ *
+ * The dedicated `transactionHash` field legitimately holds a 64-char hex
+ * value, which the generic hex-private-key pattern would flag — every
+ * valid transaction report would be rejected. The hash field is therefore
+ * exempt from the generic hex pattern but still scanned for non-hex secret
+ * shapes (Stellar `S…` keys, seed phrases). All other fields get the full
+ * scan. Shared by client validation and the /api/support route so both
+ * enforce identical rules.
+ */
+export function containsSecretInSubmission(fields: {
+  resourceId?: string;
+  transactionHash?: string;
+  ipfsCid?: string;
+  screenshotUrl?: string;
+  network?: string;
+  intent?: string;
+  txStatus?: string;
+  requestId?: string;
+  description?: string;
+  reporterAddress?: string;
+}): boolean {
+  const { transactionHash, ...rest } = fields;
+  const allText = Object.values(rest).filter(Boolean).join(' ');
+  if (containsSecret(allText)) return true;
+  if (transactionHash) {
+    const stripped = transactionHash.replace(/[0-9a-fA-F]{64}/g, ' ');
+    if (containsSecret(stripped)) return true;
+  }
+  return false;
+}
+
 // ── Validation ────────────────────────────────────────────────────────────────
 
 export interface SupportFormErrors {
@@ -163,6 +245,10 @@ export interface SupportFormErrors {
   transactionHash?: string;
   ipfsCid?: string;
   screenshotUrl?: string;
+  network?: string;
+  intent?: string;
+  txStatus?: string;
+  requestId?: string;
   description?: string;
   reporterAddress?: string;
   _secret?: string;
@@ -174,6 +260,10 @@ export interface SupportFormInput {
   transactionHash: string;
   ipfsCid: string;
   screenshotUrl: string;
+  network: string;
+  intent: string;
+  txStatus: string;
+  requestId: string;
   description: string;
   reporterAddress: string;
 }
@@ -188,12 +278,21 @@ export function validateSupportForm(input: SupportFormInput): SupportFormErrors 
 
   const meta = SUPPORT_CATEGORIES[input.category as SupportCategory];
 
-  // Check all fields for secrets first
-  const allText = [
-    input.resourceId, input.transactionHash, input.ipfsCid,
-    input.screenshotUrl, input.description, input.reporterAddress,
-  ].join(' ');
-  if (containsSecret(allText)) {
+  // Check all fields for secrets first. The dedicated transactionHash field
+  // legitimately holds 64-char hex, so the scan exempts it from the generic
+  // hex-private-key pattern (see containsSecretInSubmission).
+  if (containsSecretInSubmission({
+    resourceId: input.resourceId,
+    transactionHash: input.transactionHash,
+    ipfsCid: input.ipfsCid,
+    screenshotUrl: input.screenshotUrl,
+    network: input.network,
+    intent: input.intent,
+    txStatus: input.txStatus,
+    requestId: input.requestId,
+    description: input.description,
+    reporterAddress: input.reporterAddress,
+  })) {
     errors._secret =
       'Your submission appears to contain a private key or seed phrase. ' +
       'Never share secret keys with support. Please remove it and resubmit.';
@@ -208,6 +307,36 @@ export function validateSupportForm(input: SupportFormInput): SupportFormErrors 
     errors.transactionHash = 'A transaction hash is required for this category.';
   } else if (input.transactionHash && !/^[0-9a-fA-F]{64}$/.test(input.transactionHash.trim())) {
     errors.transactionHash = 'Transaction hash must be a 64-character hex string.';
+  }
+
+  if (meta.requiredEvidence.includes('network')) {
+    if (!input.network) {
+      errors.network = 'The Stellar network is required for this category.';
+    } else if (!SUPPORT_NETWORKS.includes(input.network as SupportNetwork)) {
+      errors.network = 'Network must be testnet or mainnet.';
+    }
+  } else if (input.network && !SUPPORT_NETWORKS.includes(input.network as SupportNetwork)) {
+    errors.network = 'Network must be testnet or mainnet.';
+  }
+
+  if (meta.requiredEvidence.includes('intent') && !input.intent.trim()) {
+    errors.intent = 'Describe what you were trying to do (e.g. "place a bid", "buy this listing").';
+  } else if (input.intent.trim().length > 200) {
+    errors.intent = 'Intent must be 200 characters or fewer.';
+  }
+
+  if (meta.requiredEvidence.includes('tx_status')) {
+    if (!input.txStatus) {
+      errors.txStatus = 'The transaction status shown in the app is required for this category.';
+    } else if (!SUPPORT_TX_STATUSES.includes(input.txStatus as SupportTxStatus)) {
+      errors.txStatus = 'Select a valid transaction status.';
+    }
+  } else if (input.txStatus && !SUPPORT_TX_STATUSES.includes(input.txStatus as SupportTxStatus)) {
+    errors.txStatus = 'Select a valid transaction status.';
+  }
+
+  if (input.requestId && input.requestId.trim().length > 128) {
+    errors.requestId = 'Request ID must be 128 characters or fewer.';
   }
 
   if (meta.requiredEvidence.includes('ipfs_cid') && !input.ipfsCid.trim()) {

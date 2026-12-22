@@ -25,6 +25,9 @@ import {
 } from "lucide-react";
 import {
   SUPPORT_CATEGORIES,
+  SUPPORT_NETWORKS,
+  SUPPORT_TX_STATUSES,
+  SUPPORT_TX_STATUS_LABELS,
   SupportCategory,
   SupportFormInput,
   SupportFormErrors,
@@ -52,9 +55,16 @@ const EMPTY_FORM: SupportFormInput = {
   transactionHash: '',
   ipfsCid: '',
   screenshotUrl: '',
+  network: '',
+  intent: '',
+  txStatus: '',
+  requestId: '',
   description: '',
   reporterAddress: '',
 };
+
+/** 64-char hex check kept local so the support bundle doesn't pull in the Soroban SDK. */
+const TX_HASH_RE = /^[0-9a-fA-F]{64}$/;
 
 function deriveResourceId(ctx?: SupportFormContext): string {
   if (!ctx) return '';
@@ -281,8 +291,141 @@ export function SupportForm({ context, onSubmitted, className = '' }: SupportFor
         <p id={`${formId}-txhash-hint`} className="text-xs text-gray-400">
           Do not enter private keys. A transaction hash looks like: a1b2c3…
         </p>
+        {TX_HASH_RE.test(form.transactionHash.trim()) && (
+          <p className="text-xs">
+            <a
+              href={`/tx/${form.transactionHash.trim()}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-brand-600 hover:underline inline-flex items-center gap-1"
+              data-testid="support-tx-lookup-link"
+            >
+              Check this transaction&apos;s status <ExternalLink size={11} aria-hidden="true" />
+            </a>
+            {' — '}the status page shows chain, indexer, and network details
+            support needs. Indexer health:{' '}
+            <code className="text-[11px]">GET /api/health</code>
+          </p>
+        )}
         {errors.transactionHash && (
           <p id={`${formId}-txhash-err`} role="alert" className="text-xs text-red-600">{errors.transactionHash}</p>
+        )}
+      </div>
+
+      {/* Network */}
+      <div className="space-y-1">
+        <label htmlFor={`${formId}-network`} className="block text-sm font-medium text-gray-700">
+          Stellar network
+          {selectedMeta?.requiredEvidence.includes('network') && (
+            <span aria-hidden="true"> *</span>
+          )}
+        </label>
+        <select
+          id={`${formId}-network`}
+          value={form.network}
+          onChange={(e) => set('network', e.target.value)}
+          aria-required={selectedMeta?.requiredEvidence.includes('network') ?? false}
+          aria-invalid={!!errors.network}
+          aria-describedby={errors.network ? `${formId}-network-err` : `${formId}-network-hint`}
+          className="w-full min-w-0 max-w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 aria-[invalid=true]:border-red-400 bg-white"
+          data-testid="support-network"
+        >
+          <option value="">— Select network —</option>
+          {SUPPORT_NETWORKS.map((net) => (
+            <option key={net} value={net}>{net === 'testnet' ? 'Testnet' : 'Mainnet'}</option>
+          ))}
+        </select>
+        <p id={`${formId}-network-hint`} className="text-xs text-gray-400">
+          Shown at the top of the transaction status page.
+        </p>
+        {errors.network && (
+          <p id={`${formId}-network-err`} role="alert" className="text-xs text-red-600">{errors.network}</p>
+        )}
+      </div>
+
+      {/* Transaction status seen by the user */}
+      <div className="space-y-1">
+        <label htmlFor={`${formId}-txstatus`} className="block text-sm font-medium text-gray-700">
+          Transaction status shown to you
+          {selectedMeta?.requiredEvidence.includes('tx_status') && (
+            <span aria-hidden="true"> *</span>
+          )}
+        </label>
+        <select
+          id={`${formId}-txstatus`}
+          value={form.txStatus}
+          onChange={(e) => set('txStatus', e.target.value)}
+          aria-required={selectedMeta?.requiredEvidence.includes('tx_status') ?? false}
+          aria-invalid={!!errors.txStatus}
+          aria-describedby={errors.txStatus ? `${formId}-txstatus-err` : `${formId}-txstatus-hint`}
+          className="w-full min-w-0 max-w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 aria-[invalid=true]:border-red-400 bg-white"
+          data-testid="support-tx-status"
+        >
+          <option value="">— Select status —</option>
+          {SUPPORT_TX_STATUSES.map((status) => (
+            <option key={status} value={status}>{SUPPORT_TX_STATUS_LABELS[status]}</option>
+          ))}
+        </select>
+        <p id={`${formId}-txstatus-hint`} className="text-xs text-gray-400">
+          Copy the status badge from the transaction page or error message —
+          never paste wallet signing prompts or request bodies.
+        </p>
+        {errors.txStatus && (
+          <p id={`${formId}-txstatus-err`} role="alert" className="text-xs text-red-600">{errors.txStatus}</p>
+        )}
+      </div>
+
+      {/* Intent */}
+      <div className="space-y-1">
+        <label htmlFor={`${formId}-intent`} className="block text-sm font-medium text-gray-700">
+          What were you trying to do?
+          {selectedMeta?.requiredEvidence.includes('intent') && (
+            <span aria-hidden="true"> *</span>
+          )}
+        </label>
+        <input
+          id={`${formId}-intent`}
+          type="text"
+          value={form.intent}
+          onChange={(e) => set('intent', e.target.value)}
+          maxLength={200}
+          placeholder='e.g. "place a bid on auction #9", "buy listing #1234", "deploy collection"'
+          aria-required={selectedMeta?.requiredEvidence.includes('intent') ?? false}
+          aria-invalid={!!errors.intent}
+          aria-describedby={errors.intent ? `${formId}-intent-err` : `${formId}-intent-hint`}
+          className="w-full min-w-0 max-w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 aria-[invalid=true]:border-red-400"
+          data-testid="support-intent"
+        />
+        <p id={`${formId}-intent-hint`} className="text-xs text-gray-400">
+          The marketplace action in plain words — no contract calls, XDR, or signed payloads.
+        </p>
+        {errors.intent && (
+          <p id={`${formId}-intent-err`} role="alert" className="text-xs text-red-600">{errors.intent}</p>
+        )}
+      </div>
+
+      {/* Request ID (optional correlation ID) */}
+      <div className="space-y-1">
+        <label htmlFor={`${formId}-reqid`} className="block text-sm font-medium text-gray-700">
+          Request ID (optional)
+        </label>
+        <input
+          id={`${formId}-reqid`}
+          type="text"
+          value={form.requestId}
+          onChange={(e) => set('requestId', e.target.value)}
+          maxLength={128}
+          placeholder="e.g. req_1234567890 — from the diagnostic export or error toast"
+          aria-invalid={!!errors.requestId}
+          aria-describedby={errors.requestId ? `${formId}-reqid-err` : `${formId}-reqid-hint`}
+          className="w-full min-w-0 max-w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm font-mono focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 aria-[invalid=true]:border-red-400"
+          data-testid="support-request-id"
+        />
+        <p id={`${formId}-reqid-hint`} className="text-xs text-gray-400">
+          Application correlation ID only — never tokens, cookies, or auth headers.
+        </p>
+        {errors.requestId && (
+          <p id={`${formId}-reqid-err`} role="alert" className="text-xs text-red-600">{errors.requestId}</p>
         )}
       </div>
 

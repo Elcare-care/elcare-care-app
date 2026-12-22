@@ -115,7 +115,68 @@ When a transaction fails, `frontend/elcarehub-app/src/lib/errors.ts` extracts th
 
 ---
 
-## 6. Safe Redaction Guidance
+## 6. Support Evidence Requirements
+
+When a user files a transaction-related support ticket, support needs enough
+evidence to classify the failure as **wallet**, **RPC**, **contract**, or
+**indexer delay** — without ever collecting secrets or private signing data.
+
+### Required evidence fields
+
+| Field | Why support needs it | Source for the user |
+|---|---|---|
+| Transaction hash (64-char hex) | Look up chain status, ledger, and events | `/tx/[hash]` page, wallet history, Stellar Expert |
+| Network (`testnet` / `mainnet`) | Wrong-network lookups are a common false failure | Network badge on `/tx/[hash]` |
+| Intent (plain-language action) | Distinguishes purchase vs. bid vs. offer vs. listing flows | What the user was trying to do |
+| Transaction status (pending / submitted / confirmed / failed / replaced / reorged / stale) | Maps to `TX_STATE_TABLE` in `lib/txLookup.ts`; distinguishes "still waiting" from "failed" from "indexer lag" | Status badge on `/tx/[hash]` or the error panel |
+| Request ID (optional) | Correlates the ticket with `X-Request-Id` in indexer logs | Diagnostic export (`elcarehub.diagnostic-export.v1`) or error toast |
+
+`TRANSACTION_CONFUSION` reports require hash + network + intent + status +
+description; `requestId` is optional but strongly encouraged. All fields are
+collected by `SupportForm` (`src/components/SupportForm.tsx`) and validated
+by `validateSupportForm` (`src/lib/support.ts`), which rejects anything that
+looks like a secret before submission.
+
+### Links support should give users
+
+- **Transaction lookup:** `/tx/<hash>` — renders chain status, indexer status,
+  unified state (from `TX_STATE_TABLE`), explorer link, and lifecycle
+  timeline. A valid hash that the RPC hasn't seen yet shows `pending`; a hash
+  acknowledged but not yet included shows `submitted`; `confirmed` requires
+  both chain success and indexer ingestion.
+- **Indexer health:** `GET {indexerUrl}/health` — public aggregate health
+  (`ok` / `degraded` / `down`) with optional ledger lag, used to confirm
+  indexer-delay classifications.
+
+### Example redaction
+
+Before pasting evidence into a ticket or log, redact anything that is not a
+public identifier:
+
+```text
+# Stellar account addresses — keep only enough to correlate
+Before:  GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTU234567
+After:   GABC…QRSTU   (or the full address — public addresses are safe;
+                       redact only when minimizing PII in shared screenshots)
+
+# Request bodies / headers — strip credentials, keep shape
+Before:  POST /api/support  Authorization: Bearer eyJhbGciOi…  {"txHash":"a1b2…"}
+After:   POST /api/support  Authorization: [REDACTED]  {"txHash":"a1b2…"}
+
+# URLs — drop query strings that may carry tokens
+Before:  https://app.example/tx/abc?token=secret123
+After:   https://app.example/tx/abc
+```
+
+`redactSensitiveData()` in `src/lib/diagnostic-redaction.ts` applies these
+rules automatically (private keys `S…`, seed phrases, Bearer tokens, auth
+headers, Magic.link keys, emails). Support agents must never ask for private
+keys, seed phrases, session tokens, signed XDR payloads, or request bodies
+containing auth headers.
+
+---
+
+## 7. Safe Redaction Guidance
 
 > [!WARNING]
 > When debugging frontend transactions or submitting bug reports:
@@ -130,7 +191,7 @@ When a transaction fails, `frontend/elcarehub-app/src/lib/errors.ts` extracts th
   ```
 ---
 
-## 7. Route Coverage Matrix
+## 8. Route Coverage Matrix
 
 When reproducing or writing tests for a route-specific failure, consult the
 [route coverage matrix](route-coverage-matrix.md). It inventories every page

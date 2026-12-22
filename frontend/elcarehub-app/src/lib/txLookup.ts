@@ -66,6 +66,8 @@ import { config } from "./config";
  * - rpc_error     : the RPC itself returned an error or was unreachable
  * - reorged       : the transaction was previously seen but is no longer in
  *                   the canonical ledger (chain reorg)
+ * - replaced      : the transaction was superseded by a replacement
+ *                   transaction (e.g. a fee-bumped resubmission)
  */
 export type TxChainStatus =
   | "success"
@@ -74,7 +76,8 @@ export type TxChainStatus =
   | "not_found"
   | "wrong_network"
   | "rpc_error"
-  | "reorged";
+  | "reorged"
+  | "replaced";
 
 /**
  * User-facing transaction lookup state (Issue #1243).
@@ -85,8 +88,10 @@ export type TxChainStatus =
 export type TxLookupState =
   | "unknown"
   | "pending"
+  | "submitted"
   | "confirmed"
   | "failed"
+  | "replaced"
   | "reorged"
   | "stale"
   | "wrong_network"
@@ -98,8 +103,17 @@ export interface TxStateDefinition {
   state: TxLookupState;
   /** Short label suitable for a badge or heading. */
   label: string;
-  /** Unique user-facing description for this state. */
+  /** Meaning: what this state tells the user about the transaction. */
   description: string;
+  /** Expected waiting time before the state typically resolves. */
+  expectedWait: string;
+  /**
+   * User action: what the user should do in this state. For no-action
+   * states this reads "No action needed — …".
+   */
+  userAction: string;
+  /** True when the state requires no user action — the user only waits. */
+  noAction: boolean;
   /**
    * Auto-refresh interval in ms for this state, derived from indexer
    * freshness behaviour.  `null` means no further polling is required.
@@ -112,13 +126,19 @@ export interface TxStateDefinition {
 }
 
 /**
- * State table for transaction lookup (Issue #1243).
+ * Canonical user-facing copy table for transaction states.
+ *
+ * Every status is distinguishable along five axes: meaning, expected
+ * waiting time, user action, whether any action is required, and whether
+ * the state may be presented as final. Submission is never treated as
+ * confirmation — only `confirmed` (chain success AND indexer ingestion)
+ * carries `finalSuccess: true`.
  *
  * Refresh intervals:
- *   - pending / unknown / stale : fast polling (indexer catching up)
- *   - reorged                   : moderate polling (awaiting re-inclusion)
- *   - confirmed                 : slow polling (healthy, background check)
- *   - failed / wrong_network / not_found : no polling (terminal)
+ *   - pending / submitted / unknown / stale : fast polling (indexer catching up)
+ *   - reorged                                : moderate polling (awaiting re-inclusion)
+ *   - confirmed                              : slow polling (healthy, background check)
+ *   - failed / replaced / wrong_network / not_found : no polling (terminal)
  */
 export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
   unknown: {
@@ -126,6 +146,9 @@ export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
     label: "Checking transaction",
     description:
       "We are still checking this transaction hash. No status has been determined yet.",
+    expectedWait: "A few seconds while we reach the network.",
+    userAction: "Wait for the next automatic refresh.",
+    noAction: true,
     refreshIntervalMs: 3_000,
     terminal: false,
     finalSuccess: false,
@@ -134,7 +157,24 @@ export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
     state: "pending",
     label: "Pending",
     description:
-      "This transaction has been submitted but is not yet confirmed on-chain. Keep this page open while we wait.",
+      "This transaction has been submitted but is not yet visible to the network. It may still be propagating — this is not a failure.",
+    expectedWait: "Usually a few seconds; up to about a minute during congestion.",
+    userAction:
+      "No action needed — keep this page open while we wait. Do not submit the transaction again.",
+    noAction: true,
+    refreshIntervalMs: 3_000,
+    terminal: false,
+    finalSuccess: false,
+  },
+  submitted: {
+    state: "submitted",
+    label: "Submitted",
+    description:
+      "The network has acknowledged this transaction and is waiting to include it in a ledger. Submission is not confirmation.",
+    expectedWait: "Usually 3–5 seconds for ledger inclusion.",
+    userAction:
+      "No action needed — wait for ledger confirmation. Do not resubmit.",
+    noAction: true,
     refreshIntervalMs: 3_000,
     terminal: false,
     finalSuccess: false,
@@ -144,6 +184,9 @@ export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
     label: "Confirmed",
     description:
       "This transaction is confirmed on-chain and has been indexed. It is final.",
+    expectedWait: "None — this is final.",
+    userAction: "No action needed — you can close this page.",
+    noAction: true,
     refreshIntervalMs: 30_000,
     terminal: true,
     finalSuccess: true,
@@ -153,6 +196,22 @@ export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
     label: "Failed",
     description:
       "This transaction was included in a ledger but failed. No state changes were applied.",
+    expectedWait: "None — this is final.",
+    userAction: "You may retry the original action to create a new transaction.",
+    noAction: false,
+    refreshIntervalMs: null,
+    terminal: true,
+    finalSuccess: false,
+  },
+  replaced: {
+    state: "replaced",
+    label: "Replaced",
+    description:
+      "This transaction was superseded by a replacement transaction (for example, a fee-bumped resubmission). This hash will never confirm.",
+    expectedWait: "None for this hash — the replacement transaction has its own hash.",
+    userAction:
+      "Check your wallet or the explorer link for the replacement transaction before retrying — do not resubmit blindly.",
+    noAction: false,
     refreshIntervalMs: null,
     terminal: true,
     finalSuccess: false,
@@ -162,6 +221,10 @@ export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
     label: "Reorged",
     description:
       "This transaction was previously seen but is no longer part of the canonical chain. It may be re-included shortly.",
+    expectedWait: "Seconds to a few minutes while the network re-settles.",
+    userAction:
+      "No action needed — wait for the transaction to be re-included or definitively dropped. Do not resubmit.",
+    noAction: true,
     refreshIntervalMs: 10_000,
     terminal: false,
     finalSuccess: false,
@@ -171,6 +234,10 @@ export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
     label: "Confirming indexer",
     description:
       "The chain reports this transaction as successful, but the indexer has not caught up yet. This is not final until indexing completes.",
+    expectedWait: "Typically under 30 seconds.",
+    userAction:
+      "No action needed — the marketplace updates automatically once the indexer catches up.",
+    noAction: true,
     refreshIntervalMs: 5_000,
     terminal: false,
     finalSuccess: false,
@@ -180,6 +247,9 @@ export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
     label: "Wrong network",
     description:
       "This transaction belongs to a different network than the one your wallet is connected to.",
+    expectedWait: "None — this is final.",
+    userAction: "Switch your wallet to the correct network, then look up the hash again.",
+    noAction: false,
     refreshIntervalMs: null,
     terminal: true,
     finalSuccess: false,
@@ -188,7 +258,10 @@ export const TX_STATE_TABLE: Record<TxLookupState, TxStateDefinition> = {
     state: "not_found",
     label: "Not found",
     description:
-      "No transaction was found for this hash. It may be invalid, very recent, or too old to be indexed.",
+      "No transaction was found for this hash. The hash may be invalid, or the transaction may be too old to be indexed.",
+    expectedWait: "None — this is final for this hash.",
+    userAction: "Check that the hash is correct (64 hexadecimal characters).",
+    noAction: false,
     refreshIntervalMs: null,
     terminal: true,
     finalSuccess: false,
@@ -395,6 +468,22 @@ export async function lookupTxOnRpc(
         };
       }
 
+      // REPLACED — the tx was superseded by a replacement (e.g. fee bump).
+      // This hash is terminal; compared as a string because not all SDK
+      // versions expose the enum member.
+      if (String(result.status) === "REPLACED") {
+        return { chainStatus: "replaced", ledger: 0 };
+      }
+
+      // PENDING — the network acknowledges the tx but hasn't included it
+      // yet. Keep polling like NOT_FOUND so callers see the latest status.
+      if (String(result.status) === "PENDING") {
+        if (attempt < maxPollAttempts - 1) {
+          await sleep(pollInterval(attempt), signal);
+        }
+        continue;
+      }
+
       // NOT_FOUND — transaction is pending or unknown; wait and retry
       if (attempt < maxPollAttempts - 1) {
         await sleep(pollInterval(attempt), signal);
@@ -571,26 +660,8 @@ export async function lookupTx(
 
   const staleIndexer = rpc.chainStatus === "success" && indexerStatus !== "confirmed";
 
-  // ── Derive unified state (Issue #1243) ─────────────────────────────────────
-  // A chain success that the indexer has not confirmed is "stale", never
-  // "confirmed" — stale success must not be presented as final.
-  let state: TxLookupState;
-  if (rpc.chainStatus === "success") {
-    state = staleIndexer ? "stale" : "confirmed";
-  } else if (rpc.chainStatus === "failed") {
-    state = "failed";
-  } else if (rpc.chainStatus === "reorged") {
-    state = "reorged";
-  } else if (rpc.chainStatus === "wrong_network") {
-    state = "wrong_network";
-  } else if (rpc.chainStatus === "pending") {
-    state = "pending";
-  } else if (rpc.chainStatus === "rpc_error") {
-    state = "unknown";
-  } else {
-    // not_found — safe not-found state for unrecognized hashes
-    state = "not_found";
-  }
+  // ── Derive unified state ─────────────────────────────────────────────────
+  const state = deriveTxLookupState(rpc.chainStatus, idx, staleIndexer);
 
   return {
     hash,
@@ -607,7 +678,43 @@ export async function lookupTx(
   };
 }
 
-// ── State helpers (Issue #1243) ───────────────────────────────────────────────
+// ── State helpers ─────────────────────────────────────────────────────────────
+
+/**
+ * Derives the unified user-facing lookup state from the chain status.
+ *
+ * Invariants:
+ *   - "confirmed" requires chain success AND indexer ingestion — a stale
+ *     success is "stale", never "confirmed".
+ *   - "submitted" (network acknowledges the hash) is never "confirmed".
+ *   - "not_found" is reserved for invalid/unparseable hashes; a valid hash
+ *     the RPC hasn't seen yet is "pending" (still propagating) or
+ *     "submitted" (acknowledged by the indexer).
+ */
+export function deriveTxLookupState(
+  chainStatus: TxChainStatus,
+  indexer?: { chain_status?: string } | null,
+  staleIndexer = false
+): TxLookupState {
+  if (chainStatus === "success") {
+    return staleIndexer ? "stale" : "confirmed";
+  }
+  switch (chainStatus) {
+    case "failed":       return "failed";
+    case "replaced":     return "replaced";
+    case "reorged":      return "reorged";
+    case "wrong_network": return "wrong_network";
+    case "pending":      return "submitted";
+    case "rpc_error":    return "unknown";
+    default: {
+      // not_found on the RPC
+      const idxChain = indexer?.chain_status?.toLowerCase();
+      return idxChain === "submitted" || idxChain === "pending"
+        ? "submitted"
+        : "pending";
+    }
+  }
+}
 
 /** Returns the state table entry for a lookup result. */
 export function getTxStateDefinition(state: TxLookupState): TxStateDefinition {
@@ -616,12 +723,12 @@ export function getTxStateDefinition(state: TxLookupState): TxStateDefinition {
 
 /** Returns the refresh interval (ms) for a lookup result, or null if terminal. */
 export function getTxRefreshInterval(result: TxLookupResult): number | null {
-  return TX_STATE_TABLE[result.state].refreshIntervalMs;
+  return TX_STATE_TABLE[result.state ?? deriveTxLookupState(result.chainStatus, null, result.staleIndexer)].refreshIntervalMs;
 }
 
 /** True only when the result is a final, indexed success. */
 export function isTxFinalSuccess(result: TxLookupResult): boolean {
-  return TX_STATE_TABLE[result.state].finalSuccess;
+  return TX_STATE_TABLE[result.state ?? deriveTxLookupState(result.chainStatus, null, result.staleIndexer)].finalSuccess;
 }
 
 // ── Bounded auto-poll helper ──────────────────────────────────────────────────
@@ -643,5 +750,12 @@ export function nextTxPageInterval(attempt: number): number {
  * further polling.
  */
 export function isTxLookupTerminal(result: TxLookupResult): boolean {
-  return TX_STATE_TABLE[result.state].terminal;
+  // Fall back to deriving the state when a caller constructed the result
+  // without the precomputed `state` field.
+  const state = result.state ?? deriveTxLookupState(
+    result.chainStatus,
+    null,
+    result.staleIndexer
+  );
+  return TX_STATE_TABLE[state].terminal;
 }

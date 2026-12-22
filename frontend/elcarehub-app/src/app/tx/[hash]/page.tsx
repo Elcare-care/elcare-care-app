@@ -5,13 +5,17 @@
 // timeline. Relies on lib/txLookup.ts for all data-fetching so this file stays
 // purely presentational.
 //
-// States handled:
-//   success       — confirmed on-chain; may show stale-indexer warning
-//   failed        — included but reverted; safe to retry
-//   pending       — not yet included; auto-polls
-//   not_found     — no record on RPC or indexer; may still be propagating
+// States handled (see TX_STATE_TABLE in lib/txLookup.ts for canonical copy):
+//   confirmed    — chain success AND indexer ingestion; final
+//   stale        — chain success but indexer catching up; not final
+//   submitted    — network acknowledges the hash; awaiting ledger inclusion
+//   pending      — hash not yet visible to the RPC; may still propagate
+//   reorged      — previously included, awaiting re-inclusion after a reorg
+//   replaced     — superseded by a replacement transaction; this hash is dead
+//   failed       — included but reverted; safe to retry
+//   not_found    — invalid hash format
 //   wrong_network — hash belongs to a different network
-//   rpc_error     — the RPC is temporarily unreachable
+//   unknown      — the RPC is temporarily unreachable
 //
 // Security:
 //   - Never asks for secret keys or XDR
@@ -28,6 +32,7 @@ import {
   isValidTxHash,
   isTxLookupTerminal,
   nextTxPageInterval,
+  getTxStateDefinition,
   type TxLookupResult,
   type TxChainStatus,
   type TxIndexerStatus,
@@ -38,21 +43,25 @@ import {
 const BADGE_STYLES: Record<string, string> = {
   success:       "bg-green-100 text-green-800 border border-green-300",
   confirmed:     "bg-green-100 text-green-800 border border-green-300",
-  failed:        "bg-red-100 text-red-800 border border-red-300",
+  submitted:     "bg-blue-100 text-blue-800 border border-blue-300",
   pending:       "bg-yellow-100 text-yellow-800 border border-yellow-300",
+  stale:         "bg-yellow-100 text-yellow-800 border border-yellow-300",
+  reorged:       "bg-purple-100 text-purple-800 border border-purple-300",
+  replaced:      "bg-orange-100 text-orange-800 border border-orange-300",
+  failed:        "bg-red-100 text-red-800 border border-red-300",
   not_found:     "bg-gray-100 text-gray-700 border border-gray-300",
   wrong_network: "bg-orange-100 text-orange-800 border border-orange-300",
   rpc_error:     "bg-gray-100 text-gray-700 border border-gray-300",
   unknown:       "bg-gray-100 text-gray-700 border border-gray-300",
 };
 
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({ status, label }: { status: string; label?: string }) {
   const cls = BADGE_STYLES[status] ?? BADGE_STYLES.unknown;
   return (
     <span
       className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${cls}`}
     >
-      {status.replace(/_/g, " ")}
+      {label ?? status.replace(/_/g, " ")}
     </span>
   );
 }
@@ -305,9 +314,22 @@ export default function TxStatusPage({ params }: PageProps) {
 
   const isSuccess   = data.chainStatus === "success";
   const isFailed    = data.chainStatus === "failed";
-  const isPending   = data.chainStatus === "pending" || data.chainStatus === "not_found";
+  const isReplaced  = data.chainStatus === "replaced";
+  const isReorged   = data.chainStatus === "reorged";
   const isRpcError  = data.chainStatus === "rpc_error";
   const indexerDone = data.indexerStatus === "confirmed";
+
+  // Unified user-facing state drives the copy table (TX_STATE_TABLE).
+  const stateDef = getTxStateDefinition(data.state);
+
+  // Awaiting ledger inclusion: submitted/pending/stale/reorged, or a hash
+  // the RPC hasn't surfaced yet.
+  const isAwaitingInclusion =
+    data.state === "submitted" ||
+    data.state === "pending" ||
+    data.state === "stale" ||
+    data.state === "reorged" ||
+    showNotFoundWarning;
 
   const isAutoPolling = !isTxLookupTerminal(data);
 
@@ -332,6 +354,10 @@ export default function TxStatusPage({ params }: PageProps) {
         <div className="bg-white rounded-xl shadow p-5 space-y-4">
           <div className="flex flex-wrap gap-4">
             <div>
+              <p className="text-xs text-gray-500 mb-1">Status</p>
+              <StatusBadge status={data.state} label={stateDef.label} />
+            </div>
+            <div>
               <p className="text-xs text-gray-500 mb-1">Chain status</p>
               <StatusBadge status={data.chainStatus} />
             </div>
@@ -347,6 +373,19 @@ export default function TxStatusPage({ params }: PageProps) {
             </div>
           </div>
 
+          {/* Canonical copy-table fields: meaning, wait, action */}
+          <div className="rounded-lg bg-gray-50 border border-gray-200 p-3 text-sm space-y-1">
+            <p className="text-gray-800">{stateDef.description}</p>
+            <p className="text-xs text-gray-500">
+              <span className="font-semibold">Expected wait: </span>
+              {stateDef.expectedWait}
+            </p>
+            <p className="text-xs text-gray-600">
+              <span className="font-semibold">What to do: </span>
+              {stateDef.userAction}
+            </p>
+          </div>
+
           {/* ── Contextual alerts ── */}
 
           {/* Stale indexer: on-chain confirmed but indexer catching up */}
@@ -356,6 +395,26 @@ export default function TxStatusPage({ params }: PageProps) {
               was confirmed on-chain but hasn&apos;t been picked up by the
               indexer yet. The marketplace will update automatically — no action
               needed. You can refresh below to check for progress.
+            </AlertBanner>
+          )}
+
+          {/* Replaced: this hash is dead — a newer tx carries the intent */}
+          {isReplaced && (
+            <AlertBanner severity="warning">
+              <strong>Transaction replaced.</strong> This hash was superseded
+              by a replacement transaction and will never confirm on its own.
+              Check your wallet or the explorer link for the replacement
+              transaction — do not resubmit this hash blindly.
+            </AlertBanner>
+          )}
+
+          {/* Reorged: previously included, awaiting re-inclusion */}
+          {isReorged && (
+            <AlertBanner severity="warning">
+              <strong>Chain reorganization detected.</strong> This transaction
+              was previously included but is no longer in the canonical chain.
+              It may be re-included automatically — no action needed. Do not
+              resubmit while we wait.
             </AlertBanner>
           )}
 
@@ -399,15 +458,15 @@ export default function TxStatusPage({ params }: PageProps) {
           <div className="space-y-3">
             <TimelineStep
               label="Transaction submitted to network"
-              done={isSuccess || isFailed}
-              active={isPending && !showNotFoundWarning}
-              failed={isFailed}
+              done={isSuccess || isFailed || isReplaced || isReorged}
+              active={isAwaitingInclusion && !showNotFoundWarning}
+              failed={isFailed || isReplaced}
             />
             <TimelineStep
               label="Confirmed in a finalized ledger"
               done={isSuccess}
-              active={isPending}
-              failed={isFailed}
+              active={isAwaitingInclusion}
+              failed={isFailed || isReplaced}
             />
             <TimelineStep
               label="Indexed by marketplace"
