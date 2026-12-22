@@ -478,6 +478,11 @@ async function pollRpcForConfirmation(
     case "success":   return "success";
     case "failed":    return "failed";
     case "rpc_error": return "timeout";  // treat RPC errors like timeouts
+    case "replaced":
+      // This hash was superseded by a replacement transaction — it will
+      // never confirm. Surface the timeout path so the user is directed to
+      // /tx/[hash], which renders the distinct "replaced" status.
+      return "timeout";
     default:
       // not_found after exhausted retries
       return Date.now() >= deadline ? "timeout" : "timeout";

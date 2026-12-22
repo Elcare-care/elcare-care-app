@@ -18,7 +18,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import {
-  containsSecret,
+  containsSecretInSubmission,
   validateSupportForm,
   SUPPORT_CATEGORIES,
   SupportReport,
@@ -36,12 +36,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
   }
 
-  // Server-side secret guard (defence-in-depth; client also validates)
-  const allText = [
-    body.resourceId ?? '', body.transactionHash ?? '', body.ipfsCid ?? '',
-    body.screenshotUrl ?? '', body.description ?? '', body.reporterAddress ?? '',
-  ].join(' ');
-  if (containsSecret(allText)) {
+  // Server-side secret guard (defence-in-depth; client also validates).
+  // The dedicated transactionHash field legitimately holds 64-char hex, so
+  // the shared scan exempts it from the generic hex-private-key pattern.
+  if (containsSecretInSubmission({
+    resourceId: body.resourceId,
+    transactionHash: body.transactionHash,
+    ipfsCid: body.ipfsCid,
+    screenshotUrl: body.screenshotUrl,
+    network: body.network,
+    intent: body.intent,
+    txStatus: body.txStatus,
+    requestId: body.requestId,
+    description: body.description,
+    reporterAddress: body.reporterAddress,
+  })) {
     return NextResponse.json(
       { error: 'Submission rejected: contains a pattern that looks like a private key or seed phrase. Remove it and resubmit.' },
       { status: 422 }
@@ -54,6 +63,10 @@ export async function POST(req: NextRequest) {
     transactionHash: body.transactionHash ?? '',
     ipfsCid: body.ipfsCid ?? '',
     screenshotUrl: body.screenshotUrl ?? '',
+    network: body.network ?? '',
+    intent: body.intent ?? '',
+    txStatus: body.txStatus ?? '',
+    requestId: body.requestId ?? '',
     description: body.description ?? '',
     reporterAddress: body.reporterAddress ?? '',
   });
@@ -75,6 +88,10 @@ export async function POST(req: NextRequest) {
     screenshotUrl:    body.screenshotUrl?.trim()     || undefined,
     ipfsCid:          body.ipfsCid?.trim()           || undefined,
     reporterAddress:  body.reporterAddress?.trim()   || undefined,
+    network:          body.network?.trim()           || undefined,
+    intent:           body.intent?.trim()            || undefined,
+    txStatus:         body.txStatus?.trim()          || undefined,
+    requestId:        body.requestId?.trim()         || undefined,
     description:      body.description.trim(),
     status:           'RECEIVED',
     createdAt:        now,

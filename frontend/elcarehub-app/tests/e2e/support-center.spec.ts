@@ -111,6 +111,9 @@ test.describe('Support Center — form', () => {
     await page.goto('/support');
     await page.getByTestId('support-category-select').selectOption('TRANSACTION_CONFUSION');
     await page.getByTestId('support-tx-hash').fill('a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2');
+    await page.getByTestId('support-network').selectOption('testnet');
+    await page.getByTestId('support-tx-status').selectOption('pending');
+    await page.getByTestId('support-intent').fill('purchase listing #1234');
     await page.getByTestId('support-description').fill(VALID_DESCRIPTION);
     await page.getByTestId('support-submit-button').click();
     await expect(page.getByTestId('support-confirmation')).toBeVisible({ timeout: 10_000 });
