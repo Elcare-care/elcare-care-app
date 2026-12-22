@@ -68,6 +68,8 @@ Two links from here reach any guide, runbook, or policy in the repository.
 |---|---|
 | [DEPLOYMENT.md](../DEPLOYMENT.md) | Rolling deployment sequence for the indexer service |
 | [docs/guides/deployment.md](guides/deployment.md) | Contract deployment, indexer containers, readiness probes, Next.js builds |
+| [docs/guides/health-probes.md](guides/health-probes.md) | Every probe type, timeout, failure threshold, startup behavior, migration Job dependency, and diagnostic command |
+| [docs/guides/image-digest-policy.md](guides/image-digest-policy.md) | When to pin digests, how to verify source and signature, recovery if an image is unavailable, and why mutable tags are acceptable in the current environment |
 | [docs/RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md) | How to verify contract WASM, frontend, and indexer image release artifacts; release evidence index from one release identifier |
 | [docs/guides/docker-hardening.md](guides/docker-hardening.md) | Container hardening rules and test procedures |
 | [docs/guides/docker-hardening-test-procedures.md](guides/docker-hardening-test-procedures.md) | Step-by-step container security test procedures |
@@ -78,6 +80,7 @@ Two links from here reach any guide, runbook, or policy in the repository.
 | [docs/reliability/backlog.md](reliability/backlog.md) | Scored open reliability items with domain owners and milestones |
 | [docs/SBOM.md](SBOM.md) | CycloneDX SBOM per release artifact with sha256 provenance, commit-binding freshness gate, and SBOM checksums/attestation |
 | [docs/ci-artifacts.md](ci-artifacts.md) | CI artifact types, retention, and download procedures |
+| [docs/reliability/ci-artifact-retention-policy.md](reliability/ci-artifact-retention-policy.md) | Artifact category matrix: retention, owner, access, prohibited contents, and cleanup behavior per artifact type |
 | [docs/CI_TIMEOUTS.md](CI_TIMEOUTS.md) | Explicit `timeout-minutes` per workflow/job with rationale and timeout-diagnosis retention rules |
 | [docs/advisory-exceptions.md](advisory-exceptions.md) | Time-bound register of accepted cargo/npm audit findings |
 | [docs/guides/operational-audit.md](guides/operational-audit.md) | Operational audit checklist and evidence collection |
@@ -98,6 +101,7 @@ Two links from here reach any guide, runbook, or policy in the repository.
 | [docs/runbooks/reorganization.md](runbooks/reorganization.md) | Stellar chain reorg detected — MEDIUM–HIGH |
 | [docs/runbooks/redis-outage.md](runbooks/redis-outage.md) | Redis cache unavailable — MEDIUM |
 | [docs/runbooks/wallet-incompatibility.md](runbooks/wallet-incompatibility.md) | Freighter or Magic.link failures — HIGH |
+| [docs/runbooks/wallet-incompatibility-decision-tree.md](runbooks/wallet-incompatibility-decision-tree.md) | Decision tree: separate unsupported wallet, wrong network, account mismatch, extension disabled, signing rejected, and stale app states; link safe diagnostics and minimum escalation evidence — HIGH |
 | [docs/runbooks/pinata-outage.md](runbooks/pinata-outage.md) | Pinata / IPFS unavailable — MEDIUM |
 | [docs/runbooks/incorrect-deployment-config.md](runbooks/incorrect-deployment-config.md) | Wrong contract ID, network, or secrets — HIGH |
 | [docs/runbooks/observability-alerts.md](runbooks/observability-alerts.md) | Prometheus alert interpretations and responses |
