@@ -47,12 +47,14 @@ Notable Changes:
 - [ ] Gitleaks scan results
 - [ ] External audit reports (if any)
 - [ ] Triaged findings from `SECURITY_SCANNING_TRIAGE.md` (if exists)
+- [ ] Age of any open high/critical CVE advisory exceptions in `docs/advisory-exceptions.md` — record the oldest finding date and confirm it has not exceeded the REL-006 SLA
 
 **Summary:**
 ```
 High/Critical CVEs: 
 Dependency Updates Required: 
 Security Findings: 
+Oldest open high/critical CVE age (days): 
 ```
 
 **Links:**
@@ -128,7 +130,41 @@ Pending Dependabot PRs:
 
 ---
 
-## 6. Support Trends
+## 6. Release Skew vs `versions.toml`
+
+**Owner:** Availability (DevOps Engineer)
+
+Compare every deployed component against the pinned versions in `versions.toml`. Intentional skew must have a written justification and an expiry quarter.
+
+**Artifacts to collect:**
+- [ ] `versions.toml` snapshot at review time (copy the `[release]` and `[components.*]` blocks)
+- [ ] Deployed versions from production health endpoints or deploy logs
+- [ ] Output of `bash scripts/validate-compatibility.sh`
+- [ ] Any intentional skew documented in the previous decision record — confirm it has not exceeded its expiry quarter
+- [ ] Artifact retention audit: confirm all `upload-artifact` steps in every workflow match the retention classes in `docs/reliability/ci-artifact-retention-policy.md` (required quarterly per that policy)
+
+**Summary:**
+```
+release_id deployed:         (versions.toml pin: )
+Marketplace contract:        (pin: )
+Launchpad contract:          (pin: )
+Indexer:                     (pin: )
+Indexer API:                 (pin: )
+DB migration:                (pin: )
+Frontend:                    (pin: )
+Event schema:                (pin: )
+validate-compatibility.sh:   Pass / Fail
+Components with skew: 
+Intentional skew (expires):  
+Artifact retention audit:    Pass / Fail (note any out-of-policy steps)
+```
+
+**Links:**
+- 
+
+---
+
+## 7. Support Trends
 
 **Owner:** Support (Frontend Lead or designated liaison)
 
@@ -154,7 +190,7 @@ User-Facing Gaps:
 
 ---
 
-## 7. Tabletop / Exercise Outcomes
+## 8. Tabletop / Exercise Outcomes
 
 **Owner:** Security Lead
 
@@ -175,20 +211,28 @@ Runbook Updates Needed:
 
 ---
 
-## 8. Open Reliability Backlog
+## 9. Game Day Results
 
-**Owner:** Review Chair
+**Owner:** Availability (DevOps Engineer)
+
+A game day is a live failure-injection drill (distinct from a tabletop read-through). Record RTO/RPO outcomes and any new backlog items generated. See `docs/reliability/backlog.md §Game Day Findings Template` for the row format.
 
 **Artifacts to collect:**
-- [ ] Current state of `docs/reliability/backlog.md`
-- [ ] Open GitHub issues tagged `reliability`
-- [ ] Stale backlog items (>6 months old, no updates)
+- [ ] Game day scenario name and date — or explicit note that no game day ran this quarter
+- [ ] RTO achieved vs. target
+- [ ] RPO achieved vs. target
+- [ ] Data integrity result
+- [ ] New backlog rows added as a result (IDs)
+- [ ] Runbook gaps or automation opportunities identified
 
 **Summary:**
 ```
-Total Open Items: 
-High-Priority Items (score >10): 
-Stale Items Requiring Re-score: 
+Game day held this quarter: Yes / No
+Scenario: 
+RTO target / achieved: 
+RPO target / achieved: 
+Data integrity: 
+New backlog IDs: 
 ```
 
 **Links:**
@@ -196,7 +240,113 @@ Stale Items Requiring Re-score:
 
 ---
 
-## 9. Load Test Results (if available)
+## 10. Open Reliability Backlog
+
+**Owner:** Review Chair
+
+**Artifacts to collect:**
+- [ ] Current state of `docs/reliability/backlog.md`
+- [ ] Open GitHub issues tagged `reliability`
+- [ ] Stale backlog items (>6 months old, no updates)
+- [ ] Items with status `Retired` added since the last review — confirm each has a retirement rationale and a closed GitHub issue
+
+**Summary:**
+```
+Total Open Items: 
+High-Priority Items (score >10): 
+Stale Items Requiring Re-score: 
+Items Retired This Quarter: 
+```
+
+**Links:**
+- 
+
+---
+
+## 11. Secret Inventory Reconciliation
+
+**Owner:** Security Lead
+
+Compare secrets in active use against the inventory in `docs/secret-inventory.md`. Confirm that every CRITICAL and SENSITIVE secret is within its rotation window and that no undocumented secret is in production use.
+
+**Artifacts to collect:**
+- [ ] `docs/secret-inventory.md` — current version; confirm Last Updated date is within the last quarter
+- [ ] Rotation log for CRITICAL secrets (90-day window): `ADMIN_SECRET`, `KEEPER_SECRET`
+- [ ] Rotation log for SENSITIVE secrets (180-day window): `DATABASE_URL`, `PINATA_JWT`, `HEALTH_DETAILS_TOKEN`
+- [ ] Gitleaks scan output from CI — confirm no new committed secrets since last review
+- [ ] List of any secrets added, removed, or reclassified since the last review
+- [ ] Confirm every GitHub Actions secret referenced in workflow files has a corresponding row in `docs/secret-inventory.md`
+
+**Summary:**
+```
+Inventory last updated:                  
+CRITICAL secrets within rotation window: Yes / No (list any overdue)
+SENSITIVE secrets within rotation window: Yes / No (list any overdue)
+Undocumented secrets found:              Yes / No (list)
+Secrets added this quarter:              
+Secrets removed this quarter:            
+Gitleaks result:                         Pass / Fail
+```
+
+**Links:**
+- 
+
+---
+
+## 12. Backup Drill Evidence
+
+**Owner:** Availability (DevOps Engineer)
+
+Confirm that the daily `db-backup` CI workflow has run successfully this quarter and that at least one full manual restore drill has been completed and recorded.
+
+**Artifacts to collect:**
+- [ ] Link to the most recent green `db-backup` → `Restore Verification (DR Drill)` CI run
+- [ ] Completed `docs/reliability/backup-retention-verification-report.md` for this quarter (all five evidence rows must show PASS)
+- [ ] Manual drill log if any scheduled run failed during the quarter — confirm the failure was investigated and an incident or backlog item was opened
+- [ ] Confirm backup age at the time of the drill was under the 25-hour threshold defined in `scripts/backup/restore.sh`
+
+**Summary:**
+```
+db-backup CI: all runs green this quarter? Yes / No (note any failures)
+Most recent verify-restore result:         PASS / FAIL
+Backup age at drill time:                  hours (threshold: < 25)
+Manual drill completed and recorded:       Yes / No
+Incidents opened for backup failures:      
+```
+
+**Links:**
+- 
+
+---
+
+## 13. Alert Health Reconciliation
+
+**Owner:** Availability (DevOps Engineer)
+
+Verify that every Grafana dashboard and alert rule in `docs/reliability/grafana-dashboard-ownership.md` has a named owner and a linked runbook, and that every alert that fired this quarter has a corresponding incident or near-miss record.
+
+**Artifacts to collect:**
+- [ ] `docs/reliability/grafana-dashboard-ownership.md` — confirm all rows are current and no dashboard or alert is listed without an owner
+- [ ] Alert rule reconciliation table in that doc — confirm all entries show `Reconciled`; note any `Mismatch` rows
+- [ ] List of alerts that fired during the quarter (from Grafana / PagerDuty history)
+- [ ] For each fired alert: confirm an incident or near-miss record exists in `docs/incidents/`
+- [ ] Confirm any new alert rules added this quarter are reflected in `grafana-dashboard-ownership.md`
+
+**Summary:**
+```
+Dashboard/alert inventory current: Yes / No (note gaps)
+Alert reconciliation status:       all Reconciled? Yes / No
+Alerts fired this quarter:         
+Alerts without incident record:    
+New alerts added this quarter:     
+```
+
+**Links:**
+- 
+
+---
+
+## 14. Load Test Results (if available)
 
 **Owner:** Availability (DevOps Engineer)
 
@@ -217,14 +367,15 @@ Bottlenecks Identified:
 
 ---
 
-## 10. Accessibility and Privacy
+## 15. Accessibility and Privacy
 
 **Owner (Accessibility):** Frontend Lead  
 **Owner (Privacy):** Security Lead + Legal (as needed)
 
 **Artifacts to collect:**
 - [ ] jest-axe CI failures or regressions
-- [ ] Playwright a11y test results
+- [ ] Playwright a11y test results (`tests/e2e/a11y.spec.ts`, `tests/e2e/a11y-keyboard.spec.ts`)
+- [ ] Open or newly filed accessibility regression issues (label `a11y`) — confirm each has a severity and an owner
 - [ ] WCAG gap analysis (if available)
 - [ ] PII audit findings (logs, retention, moderation data)
 - [ ] Privacy policy updates or compliance changes
@@ -232,6 +383,7 @@ Bottlenecks Identified:
 **Summary:**
 ```
 A11y Regressions: 
+Open A11y issues (Blocker / Major / Minor): 
 WCAG Compliance Status: 
 PII Findings: 
 ```
@@ -245,9 +397,12 @@ PII Findings:
 
 Before the review session, confirm:
 
-- [ ] All domain owners have submitted their inputs
-- [ ] Version baseline is captured (`versions.toml` snapshot)
-- [ ] Compatibility validation script has run
+- [ ] All domain owners have submitted their inputs (sections 1–15)
+- [ ] Version baseline captured (`versions.toml` snapshot — section 6)
+- [ ] `validate-compatibility.sh` has run this quarter
+- [ ] Secret inventory reconciliation complete and no overdue rotations (section 11)
+- [ ] Backup drill evidence collected; `verify-restore` result is PASS (section 12)
+- [ ] Alert health reconciliation complete; no unowned alerts (section 13)
 - [ ] All artifacts are linked in this document
 - [ ] Review chair has prepared agenda with focus topics
 - [ ] Decision record template is ready to populate
@@ -259,3 +414,4 @@ Before the review session, confirm:
 | Date | Change |
 |---|---|
 | 2026-08-26 | Initial input collection template (Issue #346) |
+| 2026-12-17 | Added release skew collection (§6), game day results (§9), secret inventory reconciliation (§11), backup drill evidence (§12), alert health reconciliation (§13); renumbered sections; added dependency audit CVE age to §2; added retired-items step to §10; expanded accessibility inputs in §15; updated pre-review checklist |

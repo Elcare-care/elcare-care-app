@@ -26,18 +26,25 @@ and **security**. Other domains may join async if no open backlog items exist in
 
 ## 2. Review inputs (collect before the session)
 
-Gather artifacts into a single folder or PR comment bundle; link them in the decision record.
+Gather artifacts into a single folder or PR comment bundle; link them in the decision record. The [input collection template](./quarterly-review-template-inputs.md) has a numbered section for each row below.
 
-| Input | Source | Owner to prepare |
-|---|---|---|
-| Contract releases and `CONTRACT_VERSION` changes | Git tags, deploy logs, `versions.toml` | On-chain safety |
-| Audit / security scan findings | CI (Cargo/npm audit, Gitleaks), `SECURITY_SCANNING_TRIAGE.md` | Security |
-| Production metrics | Prometheus (indexer lag, error rates), health endpoints | Availability |
-| Incidents and near misses | `docs/incidents/`, post-incident templates in runbooks | Review chair |
-| Dependency and compatibility reports | `bash scripts/validate-compatibility.sh`, Dependabot | Data correctness |
-| Support trends | GitHub issues labeled `support`, internal tickets | Support |
-| Tabletop / exercise outcomes | [`tabletop-exercises.md`](../runbooks/tabletop-exercises.md) | Security |
-| Open reliability backlog | [`backlog.md`](./backlog.md) | Review chair |
+| Input | Source | Owner to prepare | Template section |
+|---|---|---|---|
+| Contract releases and `CONTRACT_VERSION` changes | Git tags, deploy logs, `versions.toml` | On-chain safety | §1 |
+| Audit / security scan findings + CVE age | CI (Cargo/npm audit, Gitleaks), `SECURITY_SCANNING_TRIAGE.md`, `docs/advisory-exceptions.md` | Security | §2 |
+| Production metrics | Prometheus (indexer lag, error rates), health endpoints | Availability | §3 |
+| Incidents and near misses | `docs/incidents/`, post-incident templates in runbooks | Review chair | §4 |
+| Release skew vs `versions.toml` + artifact retention audit | `bash scripts/validate-compatibility.sh`, deploy logs, `ci-artifact-retention-policy.md` | Availability | §6 |
+| Dependency and compatibility reports | `bash scripts/validate-compatibility.sh`, Dependabot | Data correctness | §5 |
+| Support trends | GitHub issues labeled `support`, internal tickets | Support | §7 |
+| Tabletop / exercise outcomes | [`tabletop-exercises.md`](../runbooks/tabletop-exercises.md) | Security | §8 |
+| Game day results | Live drill records; `backlog.md §Game Day Findings Template` | Availability | §9 |
+| Open reliability backlog + retired items | [`backlog.md`](./backlog.md) | Review chair | §10 |
+| Secret inventory reconciliation | `docs/secret-inventory.md`, workflow files | Security | §11 |
+| Backup drill evidence | `db-backup` CI run, [`backup-retention-verification-report.md`](./backup-retention-verification-report.md) | Availability | §12 |
+| Alert health reconciliation | [`grafana-dashboard-ownership.md`](./grafana-dashboard-ownership.md), Grafana / PagerDuty history | Availability | §13 |
+| Load test results (if available) | `LOAD_TEST_RESULTS.md`, CI artifacts | Availability | §14 |
+| Accessibility and privacy | jest-axe CI, Playwright a11y results, open `a11y` issues | Frontend Lead / Security Lead | §15 |
 
 **Near miss:** Any event that would have been SEV-2+ if one more guard had failed (e.g. RPC 429
 recovered manually before user-visible outage). Near misses follow the same backlog rules as
@@ -141,10 +148,16 @@ The record must include:
 
 - Participants and date
 - Deployed version baseline (`versions.toml` snapshot)
-- Summary of inputs reviewed
+- Summary of inputs reviewed — confirm each of the 15 input categories from §2 is ticked or explicitly marked N/A with justification
 - Scoring changes (table of item IDs and new priority)
+- Retired items (IDs, rationale, and confirmation that linked GitHub issues are closed)
 - Decisions (prioritize, defer, retire, accept risk)
-- Follow-up actions with owners
+- Dependency audit SLA status (oldest open high/critical CVE age; any overdue findings)
+- Secret inventory reconciliation result (overdue rotations, undocumented secrets)
+- Backup drill result (most recent `verify-restore` CI outcome and backup age)
+- Alert health result (unowned alerts, alerts without incident records)
+- Game day result or explicit note that none was held this quarter
+- Follow-up actions with owners — every row must have both a named owner and a due date
 - Links to updated GitHub issues
 
 Publish by merging to `main` within **3 business days** of the review meeting.
@@ -169,3 +182,4 @@ Publish by merging to `main` within **3 business days** of the review meeting.
 | Date | Change |
 |---|---|
 | 2026-07-27 | Initial process (Issue #346 / internal Issue 81) |
+| 2026-12-17 | Expanded §2 inputs table to 15 categories with template-section cross-references; added game day, secret inventory, backup drill, alert health, and release skew as required inputs; expanded §8 decision record required fields to match new issue template sections |
